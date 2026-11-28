@@ -19,13 +19,15 @@ func TestMunin(t *testing.T) {
 			Values: []madhumakkhi.Value{val(0x0201, 0x0000, zcl.TypeInt16, 2480), val(0x0201, 0x0012, zcl.TypeInt16, 1500),
 				val(0x0201, 0x0029, zcl.TypeBitmap16, 1), val(0x0001, 0x0021, zcl.TypeUint8, 200)}},
 		{Device: madhumakkhi.Device{Name: "baby-sensor", Model: "SNZB-02P", Short: 0xe2eb}},
+		{Device: madhumakkhi.Device{Name: "baby", Model: "TRVZB", Short: 0xb8a0},
+			Values: []madhumakkhi.Value{val(0x0201, 0x0000, zcl.TypeInt16, 2310), val(0xfc11, 0x600e, zcl.TypeUint8, 1)}},
 		{Device: madhumakkhi.Device{Short: 0x1234}}, // unnamed: left out
 	}
 	var b strings.Builder
 	writeMunin(&b, l, false, now)
 	out := b.String()
 	for _, want := range []string{
-		"multigraph madhumakkhi_temperature\noffice_knob.value 24.80\noffice_set.value 15.00\nbaby_sensor.value U\n",
+		"multigraph madhumakkhi_temperature\noffice_knob.value 24.80\noffice_set.value 15.00\nbaby_sensor.value U\nbaby_knob.value U\n",
 		"multigraph madhumakkhi_heating\noffice.value 1\n",
 		"office.value 100.0\nbaby_sensor.value U\n",
 		"multigraph madhumakkhi_lqi\noffice.value 142\nbaby_sensor.value U\n",

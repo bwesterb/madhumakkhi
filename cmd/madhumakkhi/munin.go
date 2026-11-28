@@ -105,6 +105,16 @@ var roomColours = [][2]string{
 	{"bcbd22", "dbdb8d"}, {"17becf", "9edae5"},
 }
 
+// knobOwnTemperature is the knob's own temperature reading, unless the
+// knob uses the external sensor (0xfc11/0x600e = 1): then its local
+// temperature is just a copy of what we wrote, and we leave it out.
+func knobOwnTemperature(d madhumakkhi.DeviceStatus) (string, bool) {
+	if v, ok := d.Get(0xfc11, 0x600e); ok && v.N == 1 {
+		return "", false
+	}
+	return attrValue(0x0201, 0x0000)(d, time.Time{})
+}
+
 // writeTemperatures is one graph with, per room, the room sensor (thick),
 // the knob's own temperature (thin) and the setpoint (thin, light).
 func writeTemperatures(w io.Writer, l []madhumakkhi.DeviceStatus, config bool) {
@@ -137,7 +147,7 @@ func writeTemperatures(w io.Writer, l []madhumakkhi.DeviceStatus, config bool) {
 			case isKnob(d):
 				lines = append(lines,
 					line{f + "_knob", d.Name + ": knob", "LINE1", i, false,
-						func() (string, bool) { return attrValue(0x0201, 0x0000)(d, time.Time{}) }},
+						func() (string, bool) { return knobOwnTemperature(d) }},
 					line{f + "_set", d.Name + ": setpoint", "LINE1", i, true,
 						func() (string, bool) { return attrValue(0x0201, 0x0012)(d, time.Time{}) }})
 			}
@@ -149,7 +159,7 @@ func writeTemperatures(w io.Writer, l []madhumakkhi.DeviceStatus, config bool) {
 	fmt.Fprintln(w, "multigraph madhumakkhi_temperature")
 	if config {
 		fmt.Fprint(w, "graph_title Temperatures: room sensors, knobs, setpoints\ngraph_vlabel °C\ngraph_category heating\n")
-		fmt.Fprint(w, "graph_info Per room one colour: thick the room sensor, thin the knob's own sensor (at the radiator), light the knob's setpoint.\n")
+		fmt.Fprint(w, "graph_info Per room one colour: thick the room sensor, thin the knob's own sensor (at the radiator; gone while the knob uses the room sensor), light the knob's setpoint.\n")
 		for _, ln := range lines {
 			c := roomColours[ln.colour%len(roomColours)]
 			colour := c[0]
