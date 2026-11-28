@@ -32,6 +32,10 @@ What the daemon answers by itself
   Response with the time, time zone and DST of the daemon's local zone, as
   Zigbee2MQTT computes them. `-time-epoch unix` (the default) counts from
   1970 as Sonoff devices expect; `-time-epoch zigbee` from 2000, the standard.
+  Reads of other clusters get "unsupported attribute".
+- Poll Control (cluster 0x0020): check-ins from sleepy devices get a
+  check-in response (no fast polling: nothing is ever queued yet).
+- Default Response to every other ZCL frame that asks for one.
 
 Packages
 --------

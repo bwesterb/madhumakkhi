@@ -4,11 +4,8 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
-	"log"
 	"sync/atomic"
-	"time"
 
-	"github.com/bwesterb/madhumakkhi/zcl"
 	"github.com/bwesterb/madhumakkhi/znp"
 )
 
@@ -112,45 +109,4 @@ func (d *Daemon) sendData(ctx context.Context, dst uint16, dstEP, srcEP byte, cl
 		return fmt.Errorf("AF_DATA_REQUEST: status % x", rsp.Data)
 	}
 	return nil
-}
-
-// handleIncoming answers what a device asks the coordinator. It runs in
-// its own goroutine.
-func (d *Daemon) handleIncoming(m incomingMsg) {
-	h, payload, err := zcl.Parse(m.Data)
-	if err != nil {
-		return // not ZCL, or garbled: nothing to answer
-	}
-	if m.Cluster == ClusterTime && h.FrameType == zcl.Global &&
-		h.Command == zcl.ReadAttributes && !h.ServerToClient && !h.ManufacturerSpecific {
-		d.answerTimeRead(m, h, payload)
-	}
-}
-
-func (d *Daemon) answerTimeRead(m incomingMsg, h zcl.Header, payload []byte) {
-	ids, err := zcl.ParseAttributeIDs(payload)
-	if err != nil {
-		log.Printf("time: from 0x%04x: %v", m.Src, err)
-		return
-	}
-	body, err := timeReadResponse(ids, time.Now(), d.TimeEpoch)
-	if err != nil {
-		log.Printf("time: %v", err)
-		return
-	}
-	rsp := zcl.Header{
-		FrameType:              zcl.Global,
-		ServerToClient:         true,
-		DisableDefaultResponse: true,
-		Seq:                    h.Seq,
-		Command:                zcl.ReadAttributesResponse,
-	}.Append(nil)
-	rsp = append(rsp, body...)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := d.sendData(ctx, m.Src, m.SrcEndpoint, m.DstEndpoint, ClusterTime, rsp); err != nil {
-		log.Printf("time: answering 0x%04x: %v", m.Src, err)
-		return
-	}
-	log.Printf("time: answered 0x%04x endpoint %d, attributes %04x", m.Src, m.SrcEndpoint, ids)
 }

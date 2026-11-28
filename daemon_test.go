@@ -36,7 +36,10 @@ func fakeStick(t *testing.T, conn net.Conn, sent chan<- []byte) {
 		case "\x24\x01": // AF_DATA_REQUEST
 			write(0x64, 0x01, 0x00)
 			if sent != nil {
-				sent <- append([]byte(nil), buf[4:n-1]...)
+				select {
+				case sent <- append([]byte(nil), buf[4:n-1]...):
+				default:
+				}
 			}
 		case "\x41\x00": // SYS_RESET_REQ: no SRSP, a SYS_RESET_IND later
 			write(0x41, 0x80, 0x00, 0x02, 0x01, 0x02, 0x07, 0x01)
