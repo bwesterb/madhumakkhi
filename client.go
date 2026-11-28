@@ -107,10 +107,3 @@ func (c *Client) Devices(ctx context.Context) ([]DeviceStatus, error) {
 	err := c.do(ctx, http.MethodGet, "/devices", nil, &l)
 	return l, err
 }
-
-// Name names a device (by name, short or IEEE address).
-func (c *Client) Name(ctx context.Context, device, name string) (Device, error) {
-	var d Device
-	err := c.do(ctx, http.MethodPost, "/devices/name", NameRequest{Device: device, Name: name}, &d)
-	return d, err
-}

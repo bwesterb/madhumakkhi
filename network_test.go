@@ -30,6 +30,8 @@ type zstack struct {
 	state    byte
 	nv       map[uint16][]byte
 	startups int
+	sent     chan []byte // AF_DATA_REQUEST data, if not nil
+	confirm  byte        // status of the AF_DATA_CONFIRMs
 }
 
 // newZstack holds our test network in NV; running says whether it runs.
@@ -78,6 +80,15 @@ func (z *zstack) run() {
 			z.write(0x61, 0x02, 0x02, 0x01, 0x02, 0x07, 0x01, 0xd1, 0xfe, 0x34, 0x01, 0x00)
 		case "\x24\x00":
 			z.write(0x64, 0x00, 0x00)
+		case "\x24\x01": // AF_DATA_REQUEST: accept, confirm, record
+			z.write(0x64, 0x01, 0x00)
+			z.mu.Lock()
+			st := z.confirm
+			z.mu.Unlock()
+			z.write(0x44, 0x80, st, 0x01, data[6])
+			if z.sent != nil {
+				z.sent <- append([]byte(nil), data...)
+			}
 		case "\x27\x00": // UTIL_GET_DEVICE_INFO
 			z.write(0x67, 0x00, 0, 0xf4, 0xe0, 0x04, 0x3a, 0x00, 0x4b, 0x12, 0x00, 0x00, 0x00, 0x07, state, 0)
 		case "\x21\x13": // SYS_OSAL_NV_LENGTH
@@ -124,7 +135,12 @@ func (z *zstack) run() {
 }
 
 func openWithState(t *testing.T, z *zstack, a net.Conn, state string) (*Daemon, error) {
-	p := filepath.Join(t.TempDir(), "state.json")
+	return openWithConfig(t, z, a, state, "")
+}
+
+func openWithConfig(t *testing.T, z *zstack, a net.Conn, state, config string) (*Daemon, error) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "network.json")
 	if err := os.WriteFile(p, []byte(state), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -132,6 +148,10 @@ func openWithState(t *testing.T, z *zstack, a net.Conn, state string) (*Daemon, 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	d := &Daemon{Device: "fake", NetworkPath: p}
+	if config != "" {
+		d.ConfigPath = filepath.Join(dir, "config.toml")
+		os.WriteFile(d.ConfigPath, []byte(config), 0o644)
+	}
 	err := d.open(ctx, a)
 	return d, err
 }

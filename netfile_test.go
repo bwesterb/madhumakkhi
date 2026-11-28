@@ -41,36 +41,75 @@ func TestStateRoundTrip(t *testing.T) {
 	}
 }
 
+const testConfig = `
+[devices.kitchen]
+ieee = "cc:36:bb:ff:fe:df:a4:8e"
+room = "living"
+
+[devices.office]
+ieee = "60:83:da:ff:fe:23:b4:6a"
+room = "office"
+
+[devices.office-sensor]
+ieee = "f0:44:d3:ff:fe:bb:77:25"
+room = "office"
+`
+
+func parseConfig(t *testing.T, s string) *Config {
+	p := filepath.Join(t.TempDir(), "config.toml")
+	os.WriteFile(p, []byte(s), 0o644)
+	c, err := LoadConfig(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestConfigErrors(t *testing.T) {
+	for _, bad := range []string{
+		"[devices.Office]\nieee = \"60:83:da:ff:fe:23:b4:6a\"\n",                                             // bad name
+		"[devices.a]\nieee = \"60:83:da:ff:fe:23:b4:6a\"\n[devices.b]\nieee = \"60:83:da:ff:fe:23:b4:6a\"\n", // same ieee
+		"[devices.a]\nroom = \"x\"\n",                                    // no ieee
+		"[devices.a]\nieee = \"60:83:da:ff:fe:23:b4:6a\"\nrom = \"x\"\n", // typo
+		"[devices.a]\nieee = \"nonsense\"\n",
+	} {
+		p := filepath.Join(t.TempDir(), "config.toml")
+		os.WriteFile(p, []byte(bad), 0o644)
+		if _, err := LoadConfig(p); err == nil {
+			t.Errorf("accepted:\n%s", bad)
+		}
+	}
+}
+
 func TestDevices(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "state.json")
+	p := filepath.Join(t.TempDir(), "network.json")
 	ds := devices{file: &NetworkFile{NetworkParams: NetworkParams{Channel: 25, NetworkKey: "k"}}, path: p}
+	ds.setConfig(parseConfig(t, testConfig))
 	if _, isNew := ds.seen(0xcc36bbfffedfa48e, 0xb77f); !isNew {
 		t.Fatal("not new")
 	}
-	if _, err := ds.setName("0xb77f", "kitchen"); err != nil {
-		t.Fatal(err)
-	}
 	ds.seen(0x6083dafffe23b46a, 0x450f)
-	if _, err := ds.setName("60:83:da:ff:fe:23:b4:6a", "kitchen"); err == nil {
-		t.Fatal("duplicate name accepted")
-	}
-	if _, err := ds.setName("0x450f", "Office!"); err == nil {
-		t.Fatal("bad name accepted")
-	}
+	ds.seen(0x1122334455667788, 0x0bad) // not in the config
 	// The kitchen knob rejoins with a new short address.
 	if prev, _ := ds.seen(0xcc36bbfffedfa48e, 0x1234); prev != 0xb77f {
 		t.Fatalf("previous short 0x%04x", prev)
 	}
-	if n := ds.names([]uint16{0x1234, 0x450f}); n[0x1234] != "kitchen" || len(n) != 1 {
+	if n := ds.names([]uint16{0x1234, 0x450f, 0x0bad}); n[0x1234] != "kitchen" || n[0x450f] != "office" || len(n) != 2 {
 		t.Fatalf("names %v", n)
 	}
 	l := ds.list()
-	if len(l) != 2 || l[0].Name != "kitchen" || l[1].Name != "" {
+	if len(l) != 3 || l[0].Name != "kitchen" || l[0].Room != "living" || l[1].Name != "office" || l[2].Name != "" {
 		t.Fatalf("list %+v", l)
 	}
+	if r := ds.inRoom("office"); len(r) != 1 || r[0].Name != "office" {
+		t.Fatalf("office %+v", r)
+	}
 	s, err := loadNetworkFile(p)
-	if err != nil || len(s.Devices) != 2 || s.Devices[0].Short != 0x1234 || s.NetworkKey != "k" {
+	if err != nil || len(s.Devices) != 3 || s.Devices[0].Short != 0x1234 || s.NetworkKey != "k" {
 		t.Fatalf("saved %+v, %v", s, err)
+	}
+	if buf, _ := os.ReadFile(p); strings.Contains(string(buf), "kitchen") {
+		t.Fatal("name saved in the network file")
 	}
 }
 
@@ -79,8 +118,8 @@ func TestNamesInEvents(t *testing.T) {
 	defer b.Close()
 	z := newZstack(t, b, true)
 	state := strings.TrimSuffix(strings.TrimSpace(testState), "}") +
-		`, "devices": [{"ieee": "cc:36:bb:ff:fe:df:a4:8e", "short": "0xb77f", "name": "kitchen"}]}`
-	d, err := openWithState(t, z, a, state)
+		`, "devices": [{"ieee": "cc:36:bb:ff:fe:df:a4:8e", "short": "0xb77f"}]}`
+	d, err := openWithConfig(t, z, a, state, testConfig)
 	if err != nil {
 		t.Fatal(err)
 	}

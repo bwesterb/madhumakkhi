@@ -96,10 +96,16 @@ var afTransID atomic.Uint32
 // It returns when the stick has accepted it; delivery is confirmed later
 // by AF_DATA_CONFIRM.
 func (d *Daemon) sendData(ctx context.Context, dst uint16, dstEP, srcEP byte, cluster uint16, payload []byte) error {
+	return d.sendDataTrans(ctx, byte(afTransID.Add(1)), dst, dstEP, srcEP, cluster, payload)
+}
+
+// sendDataTrans is sendData with a given AF transaction ID, for matching
+// the AF_DATA_CONFIRM.
+func (d *Daemon) sendDataTrans(ctx context.Context, trans byte, dst uint16, dstEP, srcEP byte, cluster uint16, payload []byte) error {
 	data := binary.LittleEndian.AppendUint16(nil, dst)
 	data = append(data, dstEP, srcEP)
 	data = binary.LittleEndian.AppendUint16(data, cluster)
-	data = append(data, byte(afTransID.Add(1)), 0, defaultRadius, byte(len(payload)))
+	data = append(data, trans, 0, defaultRadius, byte(len(payload)))
 	data = append(data, payload...)
 	rsp, err := d.conn.Request(ctx, znp.NewFrame(znp.SREQ, znp.AF, afDataRequest, data))
 	if err != nil {

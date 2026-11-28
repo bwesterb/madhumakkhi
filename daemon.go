@@ -50,6 +50,8 @@ type Daemon struct {
 	// stick holds it but isn't running it (after a reset), and refuses to
 	// run with any other network. If empty, the network is left alone.
 	NetworkPath string
+	// ConfigPath is the config file (names, rooms); see Config.
+	ConfigPath string
 	// StatePath is where the daemon keeps what devices last reported, so
 	// it survives a restart: saved every five minutes and on Close.
 	StatePath string
@@ -62,6 +64,7 @@ type Daemon struct {
 	network      *network
 	devices      devices
 	live         live
+	pt           passthrough
 	netMu        sync.Mutex // one ensureNetwork at a time
 	stateChanges chan byte  // ZDO_STATE_CHANGE_IND states
 }
@@ -88,6 +91,14 @@ func (d *Daemon) open(ctx context.Context, port io.ReadWriteCloser) error {
 			return err
 		}
 		d.devices = devices{file: st, path: d.NetworkPath}
+	}
+	if d.ConfigPath != "" {
+		c, err := LoadConfig(d.ConfigPath)
+		if err != nil {
+			port.Close()
+			return err
+		}
+		d.devices.setConfig(c)
 	}
 	if d.StatePath != "" {
 		if err := d.live.load(d.StatePath, d.devices.list()); err != nil {
@@ -123,6 +134,20 @@ func (d *Daemon) open(ctx context.Context, port io.ReadWriteCloser) error {
 	return nil
 }
 
+// ReloadConfig reads the config file again; on error the old one stays.
+func (d *Daemon) ReloadConfig() error {
+	if d.ConfigPath == "" {
+		return nil
+	}
+	c, err := LoadConfig(d.ConfigPath)
+	if err != nil {
+		return err
+	}
+	d.devices.setConfig(c)
+	log.Printf("config reloaded: %d devices", len(c.Devices))
+	return nil
+}
+
 func (d *Daemon) saveState() {
 	if d.StatePath == "" {
 		return
@@ -151,6 +176,9 @@ func (d *Daemon) onFrame(dir znp.Direction, f znp.Frame) {
 		switch {
 		case m.ZCL != nil:
 			d.live.update(m.ZCL, e.Time)
+			d.passOn(m.ZCL)
+		case m.Delivery != nil:
+			d.delivered(m.Delivery.TransID, m.Delivery.Status)
 		case m.Joined != nil:
 			prev, _ := d.devices.seen(m.Joined.IEEE, m.Joined.Short)
 			d.live.moved(prev, m.Joined.Short)

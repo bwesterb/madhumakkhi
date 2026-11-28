@@ -1,11 +1,10 @@
 // Command madhumakkhi runs the Zigbee daemon, or talks to it.
 //
-//	madhumakkhi daemon [-device /dev/zigbee] [-network file] [-state file] [-v]
+//	madhumakkhi daemon [-device /dev/zigbee] [-network file] [-config file] [-v]
 //	madhumakkhi status
 //	madhumakkhi znp 21 02 [data ...]
 //	madhumakkhi watch
 //	madhumakkhi devices
-//	madhumakkhi name DEVICE NAME
 package main
 
 import (
@@ -30,13 +29,12 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `usage: madhumakkhi [-socket path] <command> [args]
 
 commands:
-  daemon [-device path] [-network file] [-state file] [-v] [-time-epoch unix|zigbee]
+  daemon [-device path] [-network file] [-state file] [-config file] [-v] [-time-epoch unix|zigbee]
                                run the daemon (owns the stick)
   status                       show the daemon's status
   znp CMD0 CMD1 [data ...]     send an MT command, e.g. "znp 21 02"
   watch                        print every frame sent and received
   devices [-all]               the devices and their latest values
-  name DEVICE NAME             name a device (by name, short or IEEE address)
   munin [config]               munin multigraph plugin output
 
 The socket defaults to %s.
@@ -70,16 +68,6 @@ func main() {
 		err = listDevices(ctx, *socket, args)
 	case "munin":
 		err = munin(ctx, *socket, args)
-	case "name":
-		if len(args) != 2 {
-			err = fmt.Errorf("usage: name DEVICE NAME (DEVICE: name, short or IEEE address; NAME \"\" removes it)")
-			break
-		}
-		var dev madhumakkhi.Device
-		dev, err = madhumakkhi.NewClient(*socket).Name(ctx, args[0], args[1])
-		if err == nil {
-			fmt.Printf("%s %s %s\n", dev.Short, dev.IEEE, dev.Name)
-		}
 	default:
 		usage()
 	}
@@ -94,6 +82,7 @@ func runDaemon(ctx context.Context, socket string, args []string) error {
 	verbose := fs.Bool("v", false, "log every frame")
 	network := fs.String("network", "", "network file: our network and devices; if set, the daemon checks that the stick runs that network, and starts it after a reset")
 	state := fs.String("state", "", "where to keep what devices last reported (default: state.json next to the network file)")
+	config := fs.String("config", "", "config file with device names and rooms (TOML); reloaded on SIGHUP")
 	epoch := fs.String("time-epoch", "unix", `how to count time for devices reading the Time cluster: "zigbee" (seconds since 2000, the standard) or "unix" (since 1970, what Sonoff devices expect)`)
 	fs.Parse(args)
 	var te madhumakkhi.TimeEpoch
@@ -113,7 +102,7 @@ func runDaemon(ctx context.Context, socket string, args []string) error {
 	if *state == "" && *network != "" {
 		*state = filepath.Join(filepath.Dir(*network), "state.json")
 	}
-	d := &madhumakkhi.Daemon{Device: *device, Verbose: *verbose, TimeEpoch: te, NetworkPath: *network, StatePath: *state}
+	d := &madhumakkhi.Daemon{Device: *device, Verbose: *verbose, TimeEpoch: te, NetworkPath: *network, StatePath: *state, ConfigPath: *config}
 	// Starting the network can take up to a minute.
 	openCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
@@ -121,6 +110,17 @@ func runDaemon(ctx context.Context, socket string, args []string) error {
 		return err
 	}
 	defer d.Close()
+
+	// Reload the config on SIGHUP (systemctl reload).
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	go func() {
+		for range hup {
+			if err := d.ReloadConfig(); err != nil {
+				log.Printf("config not reloaded: %v", err)
+			}
+		}
+	}()
 
 	// Stop serving when the stick goes away, and exit with an error then,
 	// so that systemd restarts us.

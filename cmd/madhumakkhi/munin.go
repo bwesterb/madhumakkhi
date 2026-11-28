@@ -88,8 +88,14 @@ func muninName(d madhumakkhi.DeviceStatus) string {
 	return n
 }
 
-// roomOf is the room a device is in: its name without "-sensor".
-func roomOf(d madhumakkhi.DeviceStatus) string { return strings.TrimSuffix(d.Name, "-sensor") }
+// roomOf is the room a device is in: from the config, else its name
+// without "-sensor".
+func roomOf(d madhumakkhi.DeviceStatus) string {
+	if d.Room != "" {
+		return d.Room
+	}
+	return strings.TrimSuffix(d.Name, "-sensor")
+}
 
 // Per room a colour: dark for the room sensor and the knob, light for the
 // setpoint.

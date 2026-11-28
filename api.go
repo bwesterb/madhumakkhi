@@ -44,7 +44,6 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc("POST /znp", d.handleZNP)
 	mux.HandleFunc("GET /events", d.handleEvents)
 	mux.HandleFunc("GET /devices", d.handleDevices)
-	mux.HandleFunc("POST /devices/name", d.handleName)
 	return mux
 }
 
@@ -174,28 +173,6 @@ func (d *Daemon) handleEvents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// NameRequest is the body of POST /devices/name. Device is a name, short
-// address ("0x450f") or IEEE address; an empty Name removes the name.
-type NameRequest struct {
-	Device string `json:"device"`
-	Name   string `json:"name"`
-}
-
 func (d *Daemon) handleDevices(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, d.live.status(d.devices.list()))
-}
-
-func (d *Daemon) handleName(w http.ResponseWriter, r *http.Request) {
-	var req NameRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
-	}
-	dev, err := d.devices.setName(req.Device, req.Name)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
-	}
-	log.Printf("device %s (%s) named %q", dev.Short, dev.IEEE, dev.Name)
-	writeJSON(w, http.StatusOK, dev)
 }
