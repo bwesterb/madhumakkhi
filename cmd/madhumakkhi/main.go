@@ -155,6 +155,11 @@ func sendZNP(ctx context.Context, socket string, args []string) error {
 }
 
 func watch(ctx context.Context, socket string) error {
+	// The raw frame in gray, if we write to a terminal (https://no-color.org).
+	gray, reset := "", ""
+	if fi, err := os.Stdout.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 && os.Getenv("NO_COLOR") == "" {
+		gray, reset = "\033[90m", "\033[0m"
+	}
 	return madhumakkhi.NewClient(socket).Events(ctx, func(e madhumakkhi.Event) {
 		name := e.Name
 		if name == "" {
@@ -164,6 +169,12 @@ func watch(ctx context.Context, socket string) error {
 		if e.Dir == "out" {
 			arrow = "->"
 		}
-		fmt.Printf("%s %s %s %s %s [%s]\n", e.Time.Format("15:04:05.000"), arrow, e.Type, e.Cmd, name, e.Data)
+		t := e.Time.Format("15:04:05.000")
+		raw := fmt.Sprintf("%s %s %s [%s]", e.Type, e.Cmd, name, e.Data)
+		if e.Decoded != nil {
+			fmt.Printf("%s %s %s\n%s             %s%s\n", t, arrow, e.Decoded, gray, raw, reset)
+		} else {
+			fmt.Printf("%s %s %s\n", t, arrow, raw)
+		}
 	})
 }

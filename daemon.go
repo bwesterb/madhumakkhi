@@ -110,10 +110,15 @@ func (d *Daemon) open(ctx context.Context, port io.ReadWriteCloser) error {
 }
 
 func (d *Daemon) onFrame(dir znp.Direction, f znp.Frame) {
+	e := newEvent(dir, f)
 	if d.Verbose {
-		log.Printf("%s %s", dir, logString(f))
+		if e.Decoded != nil {
+			log.Printf("%s %s", dir, e.Decoded)
+		} else {
+			log.Printf("%s %s", dir, logString(f))
+		}
 	}
-	d.events.publish(newEvent(dir, f))
+	d.events.publish(e)
 	if dir != znp.In || f.Type() != znp.AREQ {
 		return
 	}

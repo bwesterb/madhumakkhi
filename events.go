@@ -19,16 +19,19 @@ type Event struct {
 	Cmd  string    `json:"cmd"`            // CMD0 and CMD1, e.g. "21 02"
 	Name string    `json:"name,omitempty"` // from the specification
 	Data string    `json:"data"`           // hex, space separated
+	// Decoded is the frame decoded, if we understand it.
+	Decoded *Message `json:"decoded,omitempty"`
 }
 
 func newEvent(dir znp.Direction, f znp.Frame) Event {
 	return Event{
-		Time: time.Now(),
-		Dir:  dir.String(),
-		Type: f.Type().String(),
-		Cmd:  fmt.Sprintf("%02x %02x", f.Cmd0, f.Cmd1),
-		Name: f.Name(),
-		Data: hexString(f.Data),
+		Time:    time.Now(),
+		Dir:     dir.String(),
+		Type:    f.Type().String(),
+		Cmd:     fmt.Sprintf("%02x %02x", f.Cmd0, f.Cmd1),
+		Name:    f.Name(),
+		Data:    hexString(f.Data),
+		Decoded: Decode(dir, f),
 	}
 }
 
