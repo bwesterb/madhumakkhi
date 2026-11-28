@@ -2,7 +2,6 @@ package main
 
 import (
 	"os"
-	"strings"
 	"time"
 
 	"github.com/bwesterb/madhumakkhi"
@@ -30,36 +29,6 @@ func (p palette) c(color, s string) string {
 		return s
 	}
 	return color + s + p.reset
-}
-
-var clusterEmoji = map[uint16]string{
-	0x0000: "ℹ️ ",
-	0x0001: "🔋",
-	0x0006: "🔌",
-	0x000a: "🕒",
-	0x0019: "📦",
-	0x0020: "📡",
-	0x0201: "🔥",
-	0x0402: "🌡️ ",
-	0x0405: "💧",
-	0xfc11: "⚙️ ",
-}
-
-func emojiForCluster(c uint16) string {
-	if e, ok := clusterEmoji[c]; ok {
-		return e
-	}
-	return "▫️ "
-}
-
-func emojiForModel(m string) string {
-	switch {
-	case strings.HasPrefix(m, "TRV"):
-		return "🎛️ "
-	case strings.HasPrefix(m, "SNZB"):
-		return "🌡️ "
-	}
-	return "📟"
 }
 
 // ageColor: green within 15 minutes, yellow within 2 hours, else red.
@@ -98,44 +67,19 @@ func (p palette) value(v madhumakkhi.Value) string {
 	return p.c(p.dim, name) + " " + p.c(color, val)
 }
 
-// messageEmoji picks an emoji for a decoded message.
-func messageEmoji(m *madhumakkhi.Message) string {
+// messageMark flags the messages worth noticing; most get none.
+func messageMark(m *madhumakkhi.Message) string {
 	switch {
-	case m.ZCL != nil:
-		return emojiForCluster(m.ZCL.Cluster)
-	case m.Delivery != nil:
-		if m.Delivery.Status == 0 {
-			return "✅"
-		}
-		return "❌"
-	case m.Accepted != nil:
-		if m.Accepted.Status == 0 {
-			return "📨"
-		}
-		return "⛔"
+	case m.Delivery != nil && m.Delivery.Status != 0:
+		return "❌ "
+	case m.Accepted != nil && m.Accepted.Status != 0:
+		return "⛔ "
 	case m.Joined != nil:
-		return "🆕"
-	case m.Announce != nil:
-		return "📣"
+		return "🆕 "
 	case m.Left != nil:
-		return "👋"
-	case m.State != nil:
-		return "⚡"
-	case m.PermitJoin != nil:
-		if *m.PermitJoin == 0 {
-			return "🔒"
-		}
-		return "🔓"
-	case m.Reset != nil:
-		return "🔄"
-	case m.EnergyScan != nil:
-		return "📊"
-	case m.DeviceInfo != nil:
-		return "🧾"
-	case m.Version != nil:
-		return "🏷️ "
+		return "👋 "
 	}
-	return "  "
+	return ""
 }
 
 // messageColor colours failures red.

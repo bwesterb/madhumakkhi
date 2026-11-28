@@ -185,12 +185,12 @@ func listDevices(ctx context.Context, socket string) error {
 		if name == "" {
 			name = "(unnamed)"
 		}
-		fmt.Printf("%s %s  %s %s %s  %s",
-			emojiForModel(d.Model), p.c(p.bold+p.cyan, name), p.c(p.magenta, d.Model),
+		fmt.Printf("%s  %s %s %s  %s",
+			p.c(p.bold+p.cyan, name), p.c(p.magenta, d.Model),
 			p.c(p.gray, d.Short.String()), p.c(p.gray, d.IEEE.String()),
-			p.c(p.ageColor(d.LastSeen, now), "⏱  "+madhumakkhi.Ago(d.LastSeen, now)))
+			p.c(p.ageColor(d.LastSeen, now), "seen "+madhumakkhi.Ago(d.LastSeen, now)))
 		if d.LinkQuality != 0 {
-			fmt.Printf("  %s", p.c(p.lqiColor(d.LinkQuality), fmt.Sprintf("📶 %d", d.LinkQuality)))
+			fmt.Printf(", %s", p.c(p.lqiColor(d.LinkQuality), fmt.Sprintf("LQI %d", d.LinkQuality)))
 		}
 		fmt.Println()
 		// One line per cluster.
@@ -204,7 +204,7 @@ func listDevices(ctx context.Context, socket string) error {
 			if v.Endpoint != 1 {
 				ep = fmt.Sprintf(" (endpoint %d)", v.Endpoint)
 			}
-			fmt.Printf("   %s %s%s  %s\n", emojiForCluster(v.Cluster), p.c(p.bold, madhumakkhi.ClusterName(v.Cluster)), ep, strings.Join(parts, p.c(p.gray, " · ")))
+			fmt.Printf("  %s%s: %s\n", p.c(p.bold, madhumakkhi.ClusterName(v.Cluster)), ep, strings.Join(parts, p.c(p.gray, " · ")))
 		}
 	}
 	return nil
@@ -224,10 +224,10 @@ func watch(ctx context.Context, socket string) error {
 		t := p.c(p.gray, e.Time.Format("15:04:05.000"))
 		raw := fmt.Sprintf("%s %s %s [%s]", e.Type, e.Cmd, name, e.Data)
 		if m := e.Decoded; m != nil {
-			fmt.Printf("%s %s %s %s\n", t, arrow, messageEmoji(m), p.c(p.messageColor(m), m.String()))
-			fmt.Printf("%s%s\n", strings.Repeat(" ", 18), p.c(p.gray, raw))
+			fmt.Printf("%s %s %s%s\n", t, arrow, messageMark(m), p.c(p.messageColor(m), m.String()))
+			fmt.Printf("%s%s\n", strings.Repeat(" ", 15), p.c(p.gray, raw))
 		} else {
-			fmt.Printf("%s %s    %s\n", t, arrow, raw)
+			fmt.Printf("%s %s %s\n", t, arrow, raw)
 		}
 	})
 }
