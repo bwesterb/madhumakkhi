@@ -16,7 +16,7 @@ func TestStateRoundTrip(t *testing.T) {
 	  "extended_pan_id": "5b:19:b2:0f:81:65:4c:e3", "network_key": "000102030405060708090a0b0c0d0e0f",
 	  "note": "secret", "devices": [{"ieee": "cc:36:bb:ff:fe:df:a4:8e", "short": "0xb77f", "name": "kitchen", "model": "TRVZB"}]}`
 	os.WriteFile(p, []byte(in), 0o600)
-	s, err := loadState(p)
+	s, err := loadNetworkFile(p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +30,7 @@ func TestStateRoundTrip(t *testing.T) {
 	if fi.Mode().Perm() != 0o600 {
 		t.Errorf("mode %v", fi.Mode())
 	}
-	s2, err := loadState(p)
+	s2, err := loadNetworkFile(p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestStateRoundTrip(t *testing.T) {
 
 func TestDevices(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "state.json")
-	ds := devices{state: &State{NetworkState: NetworkState{Channel: 25, NetworkKey: "k"}}, path: p}
+	ds := devices{file: &NetworkFile{NetworkParams: NetworkParams{Channel: 25, NetworkKey: "k"}}, path: p}
 	if _, isNew := ds.seen(0xcc36bbfffedfa48e, 0xb77f); !isNew {
 		t.Fatal("not new")
 	}
@@ -68,7 +68,7 @@ func TestDevices(t *testing.T) {
 	if len(l) != 2 || l[0].Name != "kitchen" || l[1].Name != "" {
 		t.Fatalf("list %+v", l)
 	}
-	s, err := loadState(p)
+	s, err := loadNetworkFile(p)
 	if err != nil || len(s.Devices) != 2 || s.Devices[0].Short != 0x1234 || s.NetworkKey != "k" {
 		t.Fatalf("saved %+v, %v", s, err)
 	}

@@ -1,6 +1,6 @@
 // Command madhumakkhi runs the Zigbee daemon, or talks to it.
 //
-//	madhumakkhi daemon [-device /dev/zigbee] [-state file] [-v]
+//	madhumakkhi daemon [-device /dev/zigbee] [-network file] [-state file] [-v]
 //	madhumakkhi status
 //	madhumakkhi znp 21 02 [data ...]
 //	madhumakkhi watch
@@ -16,6 +16,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -29,7 +30,7 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `usage: madhumakkhi [-socket path] <command> [args]
 
 commands:
-  daemon [-device path] [-state file] [-v] [-time-epoch unix|zigbee]
+  daemon [-device path] [-network file] [-state file] [-v] [-time-epoch unix|zigbee]
                                run the daemon (owns the stick)
   status                       show the daemon's status
   znp CMD0 CMD1 [data ...]     send an MT command, e.g. "znp 21 02"
@@ -88,7 +89,8 @@ func runDaemon(ctx context.Context, socket string, args []string) error {
 	fs := flag.NewFlagSet("daemon", flag.ExitOnError)
 	device := fs.String("device", "/dev/zigbee", "the stick's serial device")
 	verbose := fs.Bool("v", false, "log every frame")
-	state := fs.String("state", "", "state file with our network; if set, the daemon checks that the stick runs it, and starts it after a reset")
+	network := fs.String("network", "", "network file: our network and devices; if set, the daemon checks that the stick runs that network, and starts it after a reset")
+	state := fs.String("state", "", "where to keep what devices last reported (default: state.json next to the network file)")
 	epoch := fs.String("time-epoch", "unix", `how to count time for devices reading the Time cluster: "zigbee" (seconds since 2000, the standard) or "unix" (since 1970, what Sonoff devices expect)`)
 	fs.Parse(args)
 	var te madhumakkhi.TimeEpoch
@@ -105,7 +107,10 @@ func runDaemon(ctx context.Context, socket string, args []string) error {
 	if os.Getenv("JOURNAL_STREAM") == "" {
 		log.SetFlags(log.LstdFlags)
 	}
-	d := &madhumakkhi.Daemon{Device: *device, Verbose: *verbose, TimeEpoch: te, StatePath: *state}
+	if *state == "" && *network != "" {
+		*state = filepath.Join(filepath.Dir(*network), "state.json")
+	}
+	d := &madhumakkhi.Daemon{Device: *device, Verbose: *verbose, TimeEpoch: te, NetworkPath: *network, StatePath: *state}
 	// Starting the network can take up to a minute.
 	openCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
@@ -147,7 +152,7 @@ func status(ctx context.Context, socket string) error {
 	if n := s.Network; n != nil {
 		fmt.Printf("network  channel %d, PAN ID %s, extended PAN ID %s\n", n.Channel, n.PanID, n.ExtendedPanID)
 	} else {
-		fmt.Printf("network  not managed (no -state)\n")
+		fmt.Printf("network  not managed (no -network)\n")
 	}
 	return nil
 }

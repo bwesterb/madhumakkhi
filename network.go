@@ -15,16 +15,16 @@ import (
 	"github.com/bwesterb/madhumakkhi/znp"
 )
 
-// NetworkState is our Zigbee network as kept in the state file: what the
-// stick must hold before we start it. The network key is secret.
-type NetworkState struct {
+// NetworkParams is our Zigbee network as kept in the network file: what
+// the stick must hold before we start it. The network key is secret.
+type NetworkParams struct {
 	Channel       int    `json:"channel"`
 	PanID         string `json:"pan_id"`                // "0x6be9"
 	ExtendedPanID string `json:"extended_pan_id"`       // "5b:19:b2:0f:81:65:4c:e3"
 	NetworkKey    string `json:"network_key,omitempty"` // 32 hex digits
 }
 
-// network is NetworkState parsed.
+// network is NetworkParams parsed.
 type network struct {
 	channel int
 	panID   uint16
@@ -32,7 +32,7 @@ type network struct {
 	key     [16]byte
 }
 
-func (s NetworkState) parse() (*network, error) {
+func (s NetworkParams) parse() (*network, error) {
 	var n network
 	if s.Channel < 11 || s.Channel > 26 {
 		return nil, fmt.Errorf("state: channel %d not in 11..26", s.Channel)

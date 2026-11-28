@@ -1,6 +1,8 @@
 package madhumakkhi
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -57,5 +59,42 @@ func TestAgo(t *testing.T) {
 	}
 	if Ago(time.Time{}, now) != "never" {
 		t.Error("zero time")
+	}
+}
+
+func TestLiveSaveLoad(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "state.json")
+	var l live
+	at := time.Date(2026, 11, 28, 22, 0, 0, 0, time.UTC)
+	d, _ := parseHex("00 00 01 02 e8 94 01 01 00 2b 00 d4 22 0f 00 00 16 18 27 0a 1c 00 30 04 00 00 29 4c 09 12 00 29 dc 05 29 00 19 00 00 e8 94 1d")
+	l.update(Decode(znp.In, znp.Frame{Cmd0: 0x44, Cmd1: 0x81, Data: d}).ZCL, at)
+	list := []Device{{IEEE: 0x6083dafffe23a766, Short: 0x94e8, Name: "hall"}}
+	if err := l.save(p, list); err != nil {
+		t.Fatal(err)
+	}
+	// Nothing changed: no write.
+	os.Remove(p)
+	if err := l.save(p, list); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(p); err == nil {
+		t.Fatal("saved without changes")
+	}
+	l.dirty = true
+	l.save(p, list)
+
+	// After a restart the hall knob has a new short address.
+	var l2 live
+	list[0].Short = 0x1234
+	if err := l2.load(p, list); err != nil {
+		t.Fatal(err)
+	}
+	st := l2.status(list)
+	if len(st) != 1 || !st[0].LastSeen.Equal(at) || len(st[0].Values) != 4 || st[0].Values[0].String() != "local temperature = 23.80 °C" {
+		t.Fatalf("%+v", st)
+	}
+	// A missing file is no error.
+	if err := l2.load(filepath.Join(t.TempDir(), "none.json"), nil); err != nil {
+		t.Fatal(err)
 	}
 }

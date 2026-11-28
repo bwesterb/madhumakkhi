@@ -131,7 +131,7 @@ func openWithState(t *testing.T, z *zstack, a net.Conn, state string) (*Daemon, 
 	go z.run()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	d := &Daemon{Device: "fake", StatePath: p}
+	d := &Daemon{Device: "fake", NetworkPath: p}
 	err := d.open(ctx, a)
 	return d, err
 }

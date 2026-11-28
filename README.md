@@ -6,7 +6,7 @@ ZBDongle-P), written to control radiator knobs and read sensors at home.
 It stays close to the wire: it passes the stick's messages through rather
 than modelling devices.
 
-    madhumakkhi daemon [-device /dev/zigbee] [-v]   # owns the stick
+    madhumakkhi daemon [-device /dev/zigbee] [-network file] [-v]   # owns the stick
     madhumakkhi status
     madhumakkhi znp 21 02                           # send an MT command
     madhumakkhi watch                               # every frame, both ways
@@ -41,14 +41,17 @@ What the daemon answers by itself
   check-in response (no fast polling: nothing is ever queued yet).
 - Default Response to every other ZCL frame that asks for one.
 
-State
+Files
 -----
 
-With `-state`, the daemon keeps a state file (mode 0600): the network
+With `-network`, the daemon keeps a network file (mode 0600): the network
 (channel, PAN IDs, network key) and the devices (IEEE address, current
 short address, name, model). It checks that the stick runs that network,
 starts it after a stick reset, adds devices that join and follows their
 short addresses.
+
+Next to it, `state.json` (or `-state`) holds what devices last reported,
+saved every five minutes and on exit, so a restart doesn't start empty.
 
 Packages
 --------

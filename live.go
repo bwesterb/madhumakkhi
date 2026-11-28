@@ -1,7 +1,10 @@
 package madhumakkhi
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -77,6 +80,7 @@ type heard struct {
 type live struct {
 	mu      sync.Mutex
 	byShort map[uint16]*heard
+	dirty   bool // changed since the last save
 }
 
 // update records an incoming ZCL message.
@@ -95,6 +99,7 @@ func (l *live) update(z *ZCLMessage, t time.Time) {
 		l.byShort[z.Peer] = h
 	}
 	h.lastSeen, h.lqi = t, z.LinkQuality
+	l.dirty = true
 	set := func(a zcl.Attr) {
 		h.values[attrKey{z.Endpoint, z.Cluster, a.ID}] = Value{Endpoint: z.Endpoint, Cluster: z.Cluster, Time: t, Attr: a}
 	}
@@ -117,6 +122,7 @@ func (l *live) moved(from, to uint16) {
 	if h, ok := l.byShort[from]; ok && from != to {
 		l.byShort[to] = h
 		delete(l.byShort, from)
+		l.dirty = true
 	}
 }
 
@@ -179,4 +185,96 @@ func Ago(t, now time.Time) string {
 		return fmt.Sprintf("%dh%02dm ago", int(d.Hours()), int(d.Minutes())%60)
 	}
 	return fmt.Sprintf("%dd ago", int(d.Hours()/24))
+}
+
+// liveEntry is one device in the live file.
+type liveEntry struct {
+	IEEE     *IEEE     `json:"ieee,omitempty"` // if the device is on our list
+	Short    Short     `json:"short"`
+	LastSeen time.Time `json:"last_seen"`
+	LQI      byte      `json:"lqi,omitempty"`
+	Values   []Value   `json:"values,omitempty"`
+}
+
+// save writes what we heard to path, if anything changed. Devices on the
+// list are stored by IEEE address, so they survive a new short address.
+func (l *live) save(path string, list []Device) error {
+	l.mu.Lock()
+	if !l.dirty {
+		l.mu.Unlock()
+		return nil
+	}
+	ieeeOf := make(map[uint16]IEEE)
+	for _, d := range list {
+		ieeeOf[uint16(d.Short)] = d.IEEE
+	}
+	var entries []liveEntry
+	for short, h := range l.byShort {
+		e := liveEntry{Short: Short(short), LastSeen: h.lastSeen, LQI: h.lqi}
+		if a, ok := ieeeOf[short]; ok {
+			e.IEEE = &a
+		}
+		for _, v := range h.values {
+			e.Values = append(e.Values, v)
+		}
+		entries = append(entries, e)
+	}
+	l.dirty = false
+	l.mu.Unlock()
+
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Short < entries[j].Short })
+	buf, err := json.MarshalIndent(struct {
+		Devices []liveEntry `json:"devices"`
+	}{entries}, "", " ")
+	if err != nil {
+		return err
+	}
+	if err := writeFileAtomic(path, append(buf, '\n'), 0o600); err != nil {
+		l.mu.Lock()
+		l.dirty = true
+		l.mu.Unlock()
+		return err
+	}
+	return nil
+}
+
+// load reads what we heard before a restart. Devices stored by IEEE
+// address get their current short address from the list.
+func (l *live) load(path string, list []Device) error {
+	buf, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var f struct {
+		Devices []liveEntry `json:"devices"`
+	}
+	if err := json.Unmarshal(buf, &f); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	shortOf := make(map[IEEE]uint16)
+	for _, d := range list {
+		shortOf[d.IEEE] = uint16(d.Short)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.byShort == nil {
+		l.byShort = make(map[uint16]*heard)
+	}
+	for _, e := range f.Devices {
+		short := uint16(e.Short)
+		if e.IEEE != nil {
+			if s, ok := shortOf[*e.IEEE]; ok {
+				short = s
+			}
+		}
+		h := &heard{lastSeen: e.LastSeen, lqi: e.LQI, values: make(map[attrKey]Value)}
+		for _, v := range e.Values {
+			h.values[attrKey{v.Endpoint, v.Cluster, v.ID}] = v
+		}
+		l.byShort[short] = h
+	}
+	return nil
 }

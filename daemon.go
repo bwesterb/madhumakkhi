@@ -45,10 +45,13 @@ type Daemon struct {
 	Verbose bool // log every frame
 	// TimeEpoch is how we count time when devices read the Time cluster.
 	TimeEpoch TimeEpoch
-	// StatePath is the state file with our network. If set, the daemon
-	// checks that the stick runs that network, starts it if the stick
-	// holds it but isn't running it (after a reset), and refuses to run
-	// with any other network. If empty, the network is left alone.
+	// NetworkPath is the network file: our network and devices. If set,
+	// the daemon checks that the stick runs that network, starts it if the
+	// stick holds it but isn't running it (after a reset), and refuses to
+	// run with any other network. If empty, the network is left alone.
+	NetworkPath string
+	// StatePath is where the daemon keeps what devices last reported, so
+	// it survives a restart: saved every five minutes and on Close.
 	StatePath string
 
 	conn    *znp.Conn
@@ -75,16 +78,21 @@ func (d *Daemon) Open(ctx context.Context) error {
 func (d *Daemon) open(ctx context.Context, port io.ReadWriteCloser) error {
 	d.started = time.Now()
 	d.stateChanges = make(chan byte, 16)
-	if d.StatePath != "" {
-		st, err := loadState(d.StatePath)
+	if d.NetworkPath != "" {
+		st, err := loadNetworkFile(d.NetworkPath)
 		if err == nil {
-			d.network, err = st.NetworkState.parse()
+			d.network, err = st.NetworkParams.parse()
 		}
 		if err != nil {
 			port.Close()
 			return err
 		}
-		d.devices = devices{state: st, path: d.StatePath}
+		d.devices = devices{file: st, path: d.NetworkPath}
+	}
+	if d.StatePath != "" {
+		if err := d.live.load(d.StatePath, d.devices.list()); err != nil {
+			log.Printf("device state: %v", err) // start empty
+		}
 	}
 	d.conn = znp.NewConn(port, d.onFrame)
 	if _, err := d.conn.Request(ctx, znp.NewFrame(znp.SREQ, znp.SYS, 0x01, nil)); err != nil {
@@ -111,7 +119,30 @@ func (d *Daemon) open(ctx context.Context, port io.ReadWriteCloser) error {
 		d.conn.Close()
 		return err
 	}
+	go d.saveStatePeriodically()
 	return nil
+}
+
+func (d *Daemon) saveState() {
+	if d.StatePath == "" {
+		return
+	}
+	if err := d.live.save(d.StatePath, d.devices.list()); err != nil {
+		log.Printf("saving device state: %v", err)
+	}
+}
+
+func (d *Daemon) saveStatePeriodically() {
+	t := time.NewTicker(5 * time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-t.C:
+			d.saveState()
+		case <-d.conn.Done():
+			return
+		}
+	}
 }
 
 func (d *Daemon) onFrame(dir znp.Direction, f znp.Frame) {
@@ -185,5 +216,8 @@ func (d *Daemon) Done() <-chan struct{} { return d.conn.Done() }
 // Err says why the connection to the stick stopped.
 func (d *Daemon) Err() error { return d.conn.Err() }
 
-// Close closes the stick.
-func (d *Daemon) Close() error { return d.conn.Close() }
+// Close saves the device state and closes the stick.
+func (d *Daemon) Close() error {
+	d.saveState()
+	return d.conn.Close()
+}
