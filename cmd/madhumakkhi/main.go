@@ -27,7 +27,7 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `usage: madhumakkhi [-socket path] <command> [args]
 
 commands:
-  daemon [-device path] [-v] [-time-epoch unix|zigbee]
+  daemon [-device path] [-state file] [-v] [-time-epoch unix|zigbee]
                                run the daemon (owns the stick)
   status                       show the daemon's status
   znp CMD0 CMD1 [data ...]     send an MT command, e.g. "znp 21 02"
@@ -72,6 +72,7 @@ func runDaemon(ctx context.Context, socket string, args []string) error {
 	fs := flag.NewFlagSet("daemon", flag.ExitOnError)
 	device := fs.String("device", "/dev/zigbee", "the stick's serial device")
 	verbose := fs.Bool("v", false, "log every frame")
+	state := fs.String("state", "", "state file with our network; if set, the daemon checks that the stick runs it, and starts it after a reset")
 	epoch := fs.String("time-epoch", "unix", `how to count time for devices reading the Time cluster: "zigbee" (seconds since 2000, the standard) or "unix" (since 1970, what Sonoff devices expect)`)
 	fs.Parse(args)
 	var te madhumakkhi.TimeEpoch
@@ -84,9 +85,13 @@ func runDaemon(ctx context.Context, socket string, args []string) error {
 		return fmt.Errorf("-time-epoch %q: want zigbee or unix", *epoch)
 	}
 
-	log.SetFlags(log.LstdFlags)
-	d := &madhumakkhi.Daemon{Device: *device, Verbose: *verbose, TimeEpoch: te}
-	openCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	// journald adds its own timestamps.
+	if os.Getenv("JOURNAL_STREAM") == "" {
+		log.SetFlags(log.LstdFlags)
+	}
+	d := &madhumakkhi.Daemon{Device: *device, Verbose: *verbose, TimeEpoch: te, StatePath: *state}
+	// Starting the network can take up to a minute.
+	openCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	if err := d.Open(openCtx); err != nil {
 		return err
@@ -123,6 +128,11 @@ func status(ctx context.Context, socket string) error {
 	fmt.Printf("device   %s\nstarted  %s\nfirmware Z-Stack %s, build %d (transport rev %d, product %d)\n",
 		s.Device, s.Started.Format(time.RFC3339), s.Version.Release, s.Version.Build,
 		s.Version.TransportRev, s.Version.Product)
+	if n := s.Network; n != nil {
+		fmt.Printf("network  channel %d, PAN ID %s, extended PAN ID %s\n", n.Channel, n.PanID, n.ExtendedPanID)
+	} else {
+		fmt.Printf("network  not managed (no -state)\n")
+	}
 	return nil
 }
 

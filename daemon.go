@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/bwesterb/madhumakkhi/znp"
@@ -44,11 +45,20 @@ type Daemon struct {
 	Verbose bool // log every frame
 	// TimeEpoch is how we count time when devices read the Time cluster.
 	TimeEpoch TimeEpoch
+	// StatePath is the state file with our network. If set, the daemon
+	// checks that the stick runs that network, starts it if the stick
+	// holds it but isn't running it (after a reset), and refuses to run
+	// with any other network. If empty, the network is left alone.
+	StatePath string
 
 	conn    *znp.Conn
 	events  hub
 	started time.Time
 	version Version
+
+	network      *network
+	netMu        sync.Mutex // one ensureNetwork at a time
+	stateChanges chan byte  // ZDO_STATE_CHANGE_IND states
 }
 
 // Open opens the stick and checks that it answers.
@@ -62,6 +72,15 @@ func (d *Daemon) Open(ctx context.Context) error {
 
 func (d *Daemon) open(ctx context.Context, port io.ReadWriteCloser) error {
 	d.started = time.Now()
+	d.stateChanges = make(chan byte, 16)
+	if d.StatePath != "" {
+		n, err := loadNetwork(d.StatePath)
+		if err != nil {
+			port.Close()
+			return err
+		}
+		d.network = n
+	}
 	d.conn = znp.NewConn(port, d.onFrame)
 	if _, err := d.conn.Request(ctx, znp.NewFrame(znp.SREQ, znp.SYS, 0x01, nil)); err != nil {
 		d.conn.Close()
@@ -77,6 +96,12 @@ func (d *Daemon) open(ctx context.Context, port io.ReadWriteCloser) error {
 		return err
 	}
 	log.Printf("stick on %s: Z-Stack release %s, build %d", d.Device, d.version.Release, d.version.Build)
+	if d.network != nil {
+		if err := d.ensureNetwork(ctx); err != nil {
+			d.conn.Close()
+			return err
+		}
+	}
 	if err := d.registerEndpoint(ctx); err != nil {
 		d.conn.Close()
 		return err
@@ -100,16 +125,34 @@ func (d *Daemon) onFrame(dir znp.Direction, f znp.Frame) {
 			return
 		}
 		go d.handleIncoming(m)
+	case f.Subsystem() == znp.ZDO && f.ID() == 0xc0 && len(f.Data) > 0: // ZDO_STATE_CHANGE_IND
+		select {
+		case d.stateChanges <- f.Data[0]:
+		default:
+		}
 	case f.Subsystem() == znp.SYS && f.ID() == 0x80: // SYS_RESET_IND
-		// The stick restarted and forgot our endpoint.
-		log.Printf("stick reset (SYS_RESET_IND % x); registering our endpoint again", f.Data)
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			if err := d.registerEndpoint(ctx); err != nil {
-				log.Print(err)
-			}
-		}()
+		// The stick restarted: it stopped the network and forgot our
+		// endpoint.
+		log.Printf("stick reset (SYS_RESET_IND % x)", f.Data)
+		go d.recoverFromReset()
+	}
+}
+
+// recoverFromReset restarts the network and registers our endpoint again.
+// If our network can't be started, it closes the connection, so that the
+// daemon exits with an error rather than run without a network.
+func (d *Daemon) recoverFromReset() {
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	if d.network != nil {
+		if err := d.ensureNetwork(ctx); err != nil {
+			log.Printf("after the stick's reset: %v", err)
+			d.conn.Close()
+			return
+		}
+	}
+	if err := d.registerEndpoint(ctx); err != nil {
+		log.Print(err)
 	}
 }
 

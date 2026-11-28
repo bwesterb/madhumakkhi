@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/bwesterb/madhumakkhi/znp"
@@ -30,9 +31,10 @@ type ZNPResponse struct {
 
 // Status is the answer to GET /status.
 type Status struct {
-	Device  string    `json:"device"`
-	Started time.Time `json:"started"`
-	Version Version   `json:"firmware"`
+	Device  string        `json:"device"`
+	Started time.Time     `json:"started"`
+	Version Version       `json:"firmware"`
+	Network *NetworkState `json:"network,omitempty"` // without the key
 }
 
 // Handler returns the API's HTTP handler.
@@ -82,7 +84,19 @@ func writeError(w http.ResponseWriter, code int, err error) {
 }
 
 func (d *Daemon) handleStatus(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, Status{Device: d.Device, Started: d.started, Version: d.version})
+	st := Status{Device: d.Device, Started: d.started, Version: d.version}
+	if n := d.network; n != nil {
+		ext := make([]string, 8)
+		for i, b := range n.extPan {
+			ext[i] = fmt.Sprintf("%02x", b)
+		}
+		st.Network = &NetworkState{
+			Channel:       n.channel,
+			PanID:         fmt.Sprintf("0x%04x", n.panID),
+			ExtendedPanID: strings.Join(ext, ":"),
+		}
+	}
+	writeJSON(w, http.StatusOK, st)
 }
 
 func (d *Daemon) handleZNP(w http.ResponseWriter, r *http.Request) {
