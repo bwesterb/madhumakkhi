@@ -5,6 +5,7 @@
 // SYS_OSAL_NV_READ_EXT/WRITE_EXT are 21 1c/1d (the document repeats 21 08/09)
 // and ZDO_SET_REJOIN_PARAMETERS is 25 cc (the document repeats 25 26).
 // GP_SEC_REQ is listed as 53 03, outside the GP subsystem; 55 03 is a guess.
+// Z-Stack 3 additions not in the document are marked; names as in zigpy-znp.
 
 package znp
 
@@ -207,6 +208,7 @@ var names = map[[2]byte]string{
 	{0x45, 0xb4}: "ZDO_MGMT_LEAVE_RSP",
 	{0x45, 0xb5}: "ZDO_MGMT_DIRECT_JOIN_RSP",
 	{0x45, 0xb6}: "ZDO_MGMT_PERMIT_JOIN_RSP",
+	{0x45, 0xb8}: "ZDO_MGMT_NWK_UPDATE_NOTIFY", // Z-Stack 3 addition
 	{0x45, 0xc0}: "ZDO_STATE_CHANGE_IND",
 	{0x45, 0xc1}: "ZDO_END_DEVICE_ANNCE_IND",
 	{0x45, 0xc2}: "ZDO_MATCH_DESC_RSP_SENT",
