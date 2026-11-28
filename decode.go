@@ -28,6 +28,35 @@ type Message struct {
 	Accepted   *Accepted   `json:"accepted,omitempty"`
 	DeviceInfo *DeviceInfo `json:"device_info,omitempty"` // UTIL_GET_DEVICE_INFO response
 	Version    *Version    `json:"version,omitempty"`     // SYS_VERSION response
+
+	// Names are the names of the devices in this message, by short
+	// address, from our device list (not from the frame).
+	Names map[uint16]string `json:"names,omitempty"`
+}
+
+// shorts returns the short addresses of devices in the message.
+func (m *Message) shorts() []uint16 {
+	switch {
+	case m.ZCL != nil:
+		return []uint16{m.ZCL.Peer}
+	case m.Joined != nil:
+		return []uint16{m.Joined.Short}
+	case m.Announce != nil:
+		return []uint16{m.Announce.Short}
+	case m.Left != nil:
+		return []uint16{m.Left.Short}
+	case m.DeviceInfo != nil:
+		return m.DeviceInfo.Children
+	}
+	return nil
+}
+
+// dev renders a device: its name if known, else its short address.
+func (m *Message) dev(short uint16) string {
+	if n, ok := m.Names[short]; ok {
+		return n
+	}
+	return fmt.Sprintf("0x%04x", short)
 }
 
 // IEEE is a device's 64-bit address, shown most significant byte first.
@@ -253,17 +282,17 @@ func (z *ZCLMessage) decode(p []byte) bool {
 func (m *Message) String() string {
 	switch {
 	case m.ZCL != nil:
-		return m.ZCL.String()
+		return m.ZCL.format(m.dev(m.ZCL.Peer))
 	case m.Joined != nil:
-		return fmt.Sprintf("device joined: 0x%04x (%s), parent 0x%04x", m.Joined.Short, m.Joined.IEEE, m.Joined.Parent)
+		return fmt.Sprintf("device joined: %s (%s), parent 0x%04x", m.dev(m.Joined.Short), m.Joined.IEEE, m.Joined.Parent)
 	case m.Announce != nil:
 		kind := "sleepy"
 		if m.Announce.Capabilities&0x08 != 0 {
 			kind = "receiver always on"
 		}
-		return fmt.Sprintf("device announced: 0x%04x (%s), %s", m.Announce.Short, m.Announce.IEEE, kind)
+		return fmt.Sprintf("device announced: %s (%s), %s", m.dev(m.Announce.Short), m.Announce.IEEE, kind)
 	case m.Left != nil:
-		return fmt.Sprintf("device left: 0x%04x (%s)%s", m.Left.Short, m.Left.IEEE,
+		return fmt.Sprintf("device left: %s (%s)%s", m.dev(m.Left.Short), m.Left.IEEE,
 			map[bool]string{true: ", will rejoin"}[m.Left.Rejoin])
 	case m.State != nil:
 		if s, ok := deviceStates[*m.State]; ok {
@@ -312,7 +341,7 @@ func (m *Message) String() string {
 		}
 		ch := make([]string, len(di.Children))
 		for i, c := range di.Children {
-			ch[i] = fmt.Sprintf("0x%04x", c)
+			ch[i] = m.dev(c)
 		}
 		return fmt.Sprintf("stick %s, short 0x%04x, %s, %d devices: %s", di.IEEE, di.Short, state, len(ch), strings.Join(ch, " "))
 	case m.Version != nil:
@@ -331,12 +360,15 @@ func (m *Message) String() string {
 	return "?"
 }
 
-func (z *ZCLMessage) String() string {
+func (z *ZCLMessage) String() string { return z.format(fmt.Sprintf("0x%04x", z.Peer)) }
+
+// format renders the message, calling the device peer.
+func (z *ZCLMessage) format(peer string) string {
 	var b strings.Builder
 	if z.Outgoing {
-		fmt.Fprintf(&b, "to 0x%04x %s: ", z.Peer, clusterName(z.Cluster))
+		fmt.Fprintf(&b, "to %s %s: ", peer, clusterName(z.Cluster))
 	} else {
-		fmt.Fprintf(&b, "from 0x%04x %s: ", z.Peer, clusterName(z.Cluster))
+		fmt.Fprintf(&b, "from %s %s: ", peer, clusterName(z.Cluster))
 	}
 	h := z.Header
 	switch {

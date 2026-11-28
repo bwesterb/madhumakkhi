@@ -57,6 +57,7 @@ type Daemon struct {
 	version Version
 
 	network      *network
+	devices      devices
 	netMu        sync.Mutex // one ensureNetwork at a time
 	stateChanges chan byte  // ZDO_STATE_CHANGE_IND states
 }
@@ -74,12 +75,15 @@ func (d *Daemon) open(ctx context.Context, port io.ReadWriteCloser) error {
 	d.started = time.Now()
 	d.stateChanges = make(chan byte, 16)
 	if d.StatePath != "" {
-		n, err := loadNetwork(d.StatePath)
+		st, err := loadState(d.StatePath)
+		if err == nil {
+			d.network, err = st.NetworkState.parse()
+		}
 		if err != nil {
 			port.Close()
 			return err
 		}
-		d.network = n
+		d.devices = devices{state: st, path: d.StatePath}
 	}
 	d.conn = znp.NewConn(port, d.onFrame)
 	if _, err := d.conn.Request(ctx, znp.NewFrame(znp.SREQ, znp.SYS, 0x01, nil)); err != nil {
@@ -111,6 +115,15 @@ func (d *Daemon) open(ctx context.Context, port io.ReadWriteCloser) error {
 
 func (d *Daemon) onFrame(dir znp.Direction, f znp.Frame) {
 	e := newEvent(dir, f)
+	if m := e.Decoded; m != nil {
+		switch {
+		case m.Joined != nil:
+			d.devices.seen(m.Joined.IEEE, m.Joined.Short)
+		case m.Announce != nil:
+			d.devices.seen(m.Announce.IEEE, m.Announce.Short)
+		}
+		m.Names = d.devices.names(m.shorts())
+	}
 	if d.Verbose {
 		if e.Decoded != nil {
 			log.Printf("%s %s", dir, e.Decoded)

@@ -1,9 +1,11 @@
 // Command madhumakkhi runs the Zigbee daemon, or talks to it.
 //
-//	madhumakkhi daemon [-device /dev/zigbee] [-v]
+//	madhumakkhi daemon [-device /dev/zigbee] [-state file] [-v]
 //	madhumakkhi status
 //	madhumakkhi znp 21 02 [data ...]
 //	madhumakkhi watch
+//	madhumakkhi devices
+//	madhumakkhi name DEVICE NAME
 package main
 
 import (
@@ -32,6 +34,8 @@ commands:
   status                       show the daemon's status
   znp CMD0 CMD1 [data ...]     send an MT command, e.g. "znp 21 02"
   watch                        print every frame sent and received
+  devices                      list the devices
+  name DEVICE NAME             name a device (by name, short or IEEE address)
 
 The socket defaults to %s.
 `, defaultSocket)
@@ -60,6 +64,18 @@ func main() {
 		err = sendZNP(ctx, *socket, args)
 	case "watch":
 		err = watch(ctx, *socket)
+	case "devices":
+		err = listDevices(ctx, *socket)
+	case "name":
+		if len(args) != 2 {
+			err = fmt.Errorf("usage: name DEVICE NAME (DEVICE: name, short or IEEE address; NAME \"\" removes it)")
+			break
+		}
+		var dev madhumakkhi.Device
+		dev, err = madhumakkhi.NewClient(*socket).Name(ctx, args[0], args[1])
+		if err == nil {
+			fmt.Printf("%s %s %s\n", dev.Short, dev.IEEE, dev.Name)
+		}
 	default:
 		usage()
 	}
@@ -150,6 +166,21 @@ func sendZNP(ctx context.Context, socket string, args []string) error {
 	}
 	if rsp.Cmd != "" {
 		fmt.Printf("%s %s [%s]\n", rsp.Cmd, rsp.Name, rsp.Data)
+	}
+	return nil
+}
+
+func listDevices(ctx context.Context, socket string) error {
+	l, err := madhumakkhi.NewClient(socket).Devices(ctx)
+	if err != nil {
+		return err
+	}
+	for _, d := range l {
+		name := d.Name
+		if name == "" {
+			name = "-"
+		}
+		fmt.Printf("%-16s %s  %s  %s\n", name, d.Short, d.IEEE, d.Model)
 	}
 	return nil
 }

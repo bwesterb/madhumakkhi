@@ -5,11 +5,9 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -32,19 +30,6 @@ type network struct {
 	panID   uint16
 	extPan  [8]byte // as written, most significant byte first
 	key     [16]byte
-}
-
-// loadNetwork reads the network from the state file.
-func loadNetwork(path string) (*network, error) {
-	buf, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	var s NetworkState
-	if err := json.Unmarshal(buf, &s); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	return s.parse()
 }
 
 func (s NetworkState) parse() (*network, error) {

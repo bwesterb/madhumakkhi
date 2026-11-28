@@ -10,6 +10,8 @@ than modelling devices.
     madhumakkhi status
     madhumakkhi znp 21 02                           # send an MT command
     madhumakkhi watch                               # every frame, both ways
+    madhumakkhi devices                             # the device list
+    madhumakkhi name 0x450f office                  # name a device
 
 The daemon listens on a Unix socket (`/run/madhumakkhi/sock`, mode 0660)
 with a small HTTP/JSON API, also usable with `curl --unix-socket`:
@@ -18,7 +20,9 @@ with a small HTTP/JSON API, also usable with `curl --unix-socket`:
 |------------------|----------------------------------------------------------------|
 | `GET /status`    | device, start time, stick firmware                             |
 | `POST /znp`      | `{"cmd":"21 02","data":""}` → the SRSP, or `{}` for an AREQ    |
-| `GET /events`    | stream of JSON lines, one per frame sent or received           |
+| `GET /events`    | stream of JSON lines, one per frame sent or received, decoded where understood |
+| `GET /devices`   | the device list                                                |
+| `POST /devices/name` | `{"device":"0x450f","name":"office"}`                      |
 
 `POST /znp` passes anything through, including writes to the stick's NV
 memory: it can break the network. Every command is logged.
@@ -36,6 +40,15 @@ What the daemon answers by itself
 - Poll Control (cluster 0x0020): check-ins from sleepy devices get a
   check-in response (no fast polling: nothing is ever queued yet).
 - Default Response to every other ZCL frame that asks for one.
+
+State
+-----
+
+With `-state`, the daemon keeps a state file (mode 0600): the network
+(channel, PAN IDs, network key) and the devices (IEEE address, current
+short address, name, model). It checks that the stick runs that network,
+starts it after a stick reset, adds devices that join and follows their
+short addresses.
 
 Packages
 --------
