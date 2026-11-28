@@ -175,6 +175,7 @@ func listDevices(ctx context.Context, socket string) error {
 	if err != nil {
 		return err
 	}
+	p := newPalette()
 	now := time.Now()
 	for i, d := range l {
 		if i > 0 {
@@ -184,9 +185,12 @@ func listDevices(ctx context.Context, socket string) error {
 		if name == "" {
 			name = "(unnamed)"
 		}
-		fmt.Printf("%s  %s %s %s  seen %s", name, d.Model, d.Short, d.IEEE, madhumakkhi.Ago(d.LastSeen, now))
+		fmt.Printf("%s %s  %s %s %s  %s",
+			emojiForModel(d.Model), p.c(p.bold+p.cyan, name), p.c(p.magenta, d.Model),
+			p.c(p.gray, d.Short.String()), p.c(p.gray, d.IEEE.String()),
+			p.c(p.ageColor(d.LastSeen, now), "⏱  "+madhumakkhi.Ago(d.LastSeen, now)))
 		if d.LinkQuality != 0 {
-			fmt.Printf(", LQI %d", d.LinkQuality)
+			fmt.Printf("  %s", p.c(p.lqiColor(d.LinkQuality), fmt.Sprintf("📶 %d", d.LinkQuality)))
 		}
 		fmt.Println()
 		// One line per cluster.
@@ -194,39 +198,36 @@ func listDevices(ctx context.Context, socket string) error {
 			v := d.Values[j]
 			var parts []string
 			for ; j < len(d.Values) && d.Values[j].Cluster == v.Cluster && d.Values[j].Endpoint == v.Endpoint; j++ {
-				parts = append(parts, d.Values[j].String())
+				parts = append(parts, p.value(d.Values[j]))
 			}
 			ep := ""
 			if v.Endpoint != 1 {
 				ep = fmt.Sprintf(" (endpoint %d)", v.Endpoint)
 			}
-			fmt.Printf("  %s%s: %s\n", madhumakkhi.ClusterName(v.Cluster), ep, strings.Join(parts, ", "))
+			fmt.Printf("   %s %s%s  %s\n", emojiForCluster(v.Cluster), p.c(p.bold, madhumakkhi.ClusterName(v.Cluster)), ep, strings.Join(parts, p.c(p.gray, " · ")))
 		}
 	}
 	return nil
 }
 
 func watch(ctx context.Context, socket string) error {
-	// The raw frame in gray, if we write to a terminal (https://no-color.org).
-	gray, reset := "", ""
-	if fi, err := os.Stdout.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 && os.Getenv("NO_COLOR") == "" {
-		gray, reset = "\033[90m", "\033[0m"
-	}
+	p := newPalette()
 	return madhumakkhi.NewClient(socket).Events(ctx, func(e madhumakkhi.Event) {
 		name := e.Name
 		if name == "" {
 			name = "?"
 		}
-		arrow := "<-"
+		arrow := p.c(p.cyan, "←")
 		if e.Dir == "out" {
-			arrow = "->"
+			arrow = p.c(p.yellow, "→")
 		}
-		t := e.Time.Format("15:04:05.000")
+		t := p.c(p.gray, e.Time.Format("15:04:05.000"))
 		raw := fmt.Sprintf("%s %s %s [%s]", e.Type, e.Cmd, name, e.Data)
-		if e.Decoded != nil {
-			fmt.Printf("%s %s %s\n%s             %s%s\n", t, arrow, e.Decoded, gray, raw, reset)
+		if m := e.Decoded; m != nil {
+			fmt.Printf("%s %s %s %s\n", t, arrow, messageEmoji(m), p.c(p.messageColor(m), m.String()))
+			fmt.Printf("%s%s\n", strings.Repeat(" ", 18), p.c(p.gray, raw))
 		} else {
-			fmt.Printf("%s %s %s\n", t, arrow, raw)
+			fmt.Printf("%s %s    %s\n", t, arrow, raw)
 		}
 	})
 }

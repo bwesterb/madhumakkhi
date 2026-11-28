@@ -21,6 +21,12 @@ type Value struct {
 // String renders the value with its name and unit.
 func (v Value) String() string { return formatAttr(v.Cluster, v.Attr) }
 
+// Name is the attribute's name, or its ID in hex.
+func (v Value) Name() string { return attrName(v.Cluster, v.ID) }
+
+// Display is the value with its unit, or its enum name.
+func (v Value) Display() string { return formatValue(v.Cluster, v.Attr) }
+
 // ClusterName returns the cluster's name, or its ID in hex.
 func ClusterName(c uint16) string { return clusterName(c) }
 
