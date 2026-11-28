@@ -3,6 +3,7 @@ package madhumakkhi
 import (
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +27,25 @@ func (v Value) Name() string { return attrName(v.Cluster, v.ID) }
 
 // Display is the value with its unit, or its enum name.
 func (v Value) Display() string { return formatValue(v.Cluster, v.Attr) }
+
+// Plain is the value without its unit.
+func (v Value) Plain() string {
+	s := formatValue(v.Cluster, v.Attr)
+	if u := attrInfos[v.Cluster][v.ID].unit; u != "" {
+		s = strings.TrimSuffix(s, " "+u)
+	}
+	return s
+}
+
+// Get returns the latest value of an attribute (on any endpoint).
+func (d DeviceStatus) Get(cluster, id uint16) (Value, bool) {
+	for _, v := range d.Values {
+		if v.Cluster == cluster && v.ID == id {
+			return v, true
+		}
+	}
+	return Value{}, false
+}
 
 // ClusterName returns the cluster's name, or its ID in hex.
 func ClusterName(c uint16) string { return clusterName(c) }

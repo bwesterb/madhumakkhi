@@ -34,7 +34,7 @@ commands:
   status                       show the daemon's status
   znp CMD0 CMD1 [data ...]     send an MT command, e.g. "znp 21 02"
   watch                        print every frame sent and received
-  devices                      list the devices
+  devices [-all]               the devices and their latest values
   name DEVICE NAME             name a device (by name, short or IEEE address)
 
 The socket defaults to %s.
@@ -65,7 +65,7 @@ func main() {
 	case "watch":
 		err = watch(ctx, *socket)
 	case "devices":
-		err = listDevices(ctx, *socket)
+		err = listDevices(ctx, *socket, args)
 	case "name":
 		if len(args) != 2 {
 			err = fmt.Errorf("usage: name DEVICE NAME (DEVICE: name, short or IEEE address; NAME \"\" removes it)")
@@ -170,13 +170,25 @@ func sendZNP(ctx context.Context, socket string, args []string) error {
 	return nil
 }
 
-func listDevices(ctx context.Context, socket string) error {
+func listDevices(ctx context.Context, socket string, args []string) error {
+	fs := flag.NewFlagSet("devices", flag.ExitOnError)
+	all := fs.Bool("all", false, "list every device with all its values")
+	fs.Parse(args)
 	l, err := madhumakkhi.NewClient(socket).Devices(ctx)
 	if err != nil {
 		return err
 	}
 	p := newPalette()
-	now := time.Now()
+	if *all {
+		devicesFull(p, l, time.Now())
+	} else {
+		devicesTables(p, l, time.Now())
+	}
+	return nil
+}
+
+// devicesFull lists devices with all their values, one line per cluster.
+func devicesFull(p palette, l []madhumakkhi.DeviceStatus, now time.Time) {
 	for i, d := range l {
 		if i > 0 {
 			fmt.Println()
@@ -207,7 +219,6 @@ func listDevices(ctx context.Context, socket string) error {
 			fmt.Printf("  %s%s: %s\n", p.c(p.bold, madhumakkhi.ClusterName(v.Cluster)), ep, strings.Join(parts, p.c(p.gray, " · ")))
 		}
 	}
-	return nil
 }
 
 func watch(ctx context.Context, socket string) error {
