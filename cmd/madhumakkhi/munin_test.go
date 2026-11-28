@@ -25,9 +25,7 @@ func TestMunin(t *testing.T) {
 	writeMunin(&b, l, false, now)
 	out := b.String()
 	for _, want := range []string{
-		"multigraph madhumakkhi_room_temp\nbaby_sensor.value U\n",
-		"multigraph madhumakkhi_knob_temp\noffice.value 24.80\n",
-		"multigraph madhumakkhi_setpoint\noffice.value 15.00\n",
+		"multigraph madhumakkhi_temperature\noffice_knob.value 24.80\noffice_set.value 15.00\nbaby_sensor.value U\n",
 		"multigraph madhumakkhi_heating\noffice.value 1\n",
 		"office.value 100.0\nbaby_sensor.value U\n",
 		"multigraph madhumakkhi_lqi\noffice.value 142\nbaby_sensor.value U\n",
@@ -45,7 +43,8 @@ func TestMunin(t *testing.T) {
 	conf := b.String()
 	for _, want := range []string{
 		"graph_category heating\n",
-		"baby_sensor.label baby-sensor\n",
+		"office_knob.label office: knob\noffice_knob.draw LINE1\noffice_knob.colour 1f77b4\noffice_set.label office: setpoint\noffice_set.draw LINE1\noffice_set.colour aec7e8\n",
+		"baby_sensor.label baby: room\nbaby_sensor.draw LINE2\nbaby_sensor.colour ff7f0e\n",
 		"office.warning 20:\n",
 		"office.warning 180\noffice.critical 720\n",
 	} {

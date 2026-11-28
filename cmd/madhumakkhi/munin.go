@@ -44,12 +44,6 @@ func attrValue(cluster, id uint16) func(madhumakkhi.DeviceStatus, time.Time) (st
 }
 
 var muninGraphs = []muninGraph{
-	{id: "madhumakkhi_room_temp", title: "Room temperature (sensors)", vlabel: "°C",
-		which: isSensor, value: attrValue(0x0402, 0x0000)},
-	{id: "madhumakkhi_knob_temp", title: "Radiator knob temperature (at the radiator)", vlabel: "°C",
-		which: isKnob, value: attrValue(0x0201, 0x0000)},
-	{id: "madhumakkhi_setpoint", title: "Radiator knob setpoints", vlabel: "°C",
-		which: isKnob, value: attrValue(0x0201, 0x0012)},
 	{id: "madhumakkhi_heating", title: "Radiator knobs heating", vlabel: "heating", args: "--lower-limit 0 --upper-limit 1",
 		which: isKnob, value: func(d madhumakkhi.DeviceStatus, _ time.Time) (string, bool) {
 			v, ok := d.Get(0x0201, 0x0029)
@@ -94,7 +88,83 @@ func muninName(d madhumakkhi.DeviceStatus) string {
 	return n
 }
 
+// roomOf is the room a device is in: its name without "-sensor".
+func roomOf(d madhumakkhi.DeviceStatus) string { return strings.TrimSuffix(d.Name, "-sensor") }
+
+// Per room a colour: dark for the room sensor and the knob, light for the
+// setpoint.
+var roomColours = [][2]string{
+	{"1f77b4", "aec7e8"}, {"ff7f0e", "ffbb78"}, {"2ca02c", "98df8a"}, {"d62728", "ff9896"},
+	{"9467bd", "c5b0d5"}, {"8c564b", "c49c94"}, {"e377c2", "f7b6d2"}, {"7f7f7f", "c7c7c7"},
+	{"bcbd22", "dbdb8d"}, {"17becf", "9edae5"},
+}
+
+// writeTemperatures is one graph with, per room, the room sensor (thick),
+// the knob's own temperature (thin) and the setpoint (thin, light).
+func writeTemperatures(w io.Writer, l []madhumakkhi.DeviceStatus, config bool) {
+	type line struct {
+		field, label, style string
+		colour              int
+		light               bool
+		value               func() (string, bool)
+	}
+	var rooms []string
+	seen := map[string]bool{}
+	for _, d := range l {
+		if d.Name != "" && (isKnob(d) || isSensor(d)) && !seen[roomOf(d)] {
+			seen[roomOf(d)] = true
+			rooms = append(rooms, roomOf(d))
+		}
+	}
+	var lines []line
+	for i, room := range rooms {
+		for _, d := range l {
+			d := d
+			if d.Name == "" || roomOf(d) != room {
+				continue
+			}
+			f := muninName(d)
+			switch {
+			case isSensor(d):
+				lines = append(lines, line{f, room + ": room", "LINE2", i, false,
+					func() (string, bool) { return attrValue(0x0402, 0x0000)(d, time.Time{}) }})
+			case isKnob(d):
+				lines = append(lines,
+					line{f + "_knob", d.Name + ": knob", "LINE1", i, false,
+						func() (string, bool) { return attrValue(0x0201, 0x0000)(d, time.Time{}) }},
+					line{f + "_set", d.Name + ": setpoint", "LINE1", i, true,
+						func() (string, bool) { return attrValue(0x0201, 0x0012)(d, time.Time{}) }})
+			}
+		}
+	}
+	if len(lines) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "multigraph madhumakkhi_temperature")
+	if config {
+		fmt.Fprint(w, "graph_title Temperatures: room sensors, knobs, setpoints\ngraph_vlabel °C\ngraph_category heating\n")
+		fmt.Fprint(w, "graph_info Per room one colour: thick the room sensor, thin the knob's own sensor (at the radiator), light the knob's setpoint.\n")
+		for _, ln := range lines {
+			c := roomColours[ln.colour%len(roomColours)]
+			colour := c[0]
+			if ln.light {
+				colour = c[1]
+			}
+			fmt.Fprintf(w, "%s.label %s\n%s.draw %s\n%s.colour %s\n", ln.field, ln.label, ln.field, ln.style, ln.field, colour)
+		}
+		return
+	}
+	for _, ln := range lines {
+		v, ok := ln.value()
+		if !ok {
+			v = "U"
+		}
+		fmt.Fprintf(w, "%s.value %s\n", ln.field, v)
+	}
+}
+
 func writeMunin(w io.Writer, l []madhumakkhi.DeviceStatus, config bool, now time.Time) {
+	writeTemperatures(w, l, config)
 	for _, g := range muninGraphs {
 		var fields []muninField
 		for _, d := range l {
