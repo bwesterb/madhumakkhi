@@ -37,6 +37,7 @@ commands:
   watch                        print every frame sent and received
   devices [-all]               the devices and their latest values
   name DEVICE NAME             name a device (by name, short or IEEE address)
+  munin [config]               munin multigraph plugin output
 
 The socket defaults to %s.
 `, defaultSocket)
@@ -67,6 +68,8 @@ func main() {
 		err = watch(ctx, *socket)
 	case "devices":
 		err = listDevices(ctx, *socket, args)
+	case "munin":
+		err = munin(ctx, *socket, args)
 	case "name":
 		if len(args) != 2 {
 			err = fmt.Errorf("usage: name DEVICE NAME (DEVICE: name, short or IEEE address; NAME \"\" removes it)")
