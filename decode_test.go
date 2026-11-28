@@ -43,6 +43,13 @@ var decodeCases = []struct {
 	{znp.In, "41 80", "00 02 01 02 07 01", "stick reset (reason 0), Z-Stack 2.7.1"},
 	{znp.In, "45 b8", "00 00 00 00 f8 ff 07 00 00 00 00 10 00 2b 2b 0a 6d 66 a0 86 66 20 91 7b 70 20 0a a0",
 		"energy scan (0-255, higher is noisier): 11:0 12:43 13:43 14:10 15:109 16:102 17:160 18:134 19:102 20:32 21:145 22:123 23:112 24:32 25:10 26:160"},
+	{znp.In, "64 01", "00", "stick accepted the message for sending"},
+	{znp.In, "64 01", "11", "stick REFUSED to send the message: buffer full"},
+	{znp.In, "64 00", "b8", "stick: AF_REGISTER ok (endpoint was already registered)"},
+	{znp.In, "65 36", "00", "stick: ZDO_MGMT_PERMIT_JOIN_REQ ok"},
+	{znp.In, "61 02", "02 01 02 07 01 d1 fe 34 01 00", "stick firmware: Z-Stack 2.7.1, build 20250321"},
+	{znp.In, "67 00", "00 f4 e0 04 3a 00 4b 12 00 00 00 07 09 02 0f 45 9f 9d",
+		"stick 00:12:4b:00:3a:04:e0:f4, short 0x0000, coordinator, 2 devices: 0x450f 0x9d9f"},
 	{znp.In, "44 81", "00 00 20 00 9f 9d 01 01 00 50 00 00 00 00 00 00 03 19 09 00 9f 9d 1d",
 		"from 0x9d9f poll control: check-in (LQI 80)"},
 }

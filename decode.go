@@ -22,6 +22,12 @@ type Message struct {
 	PermitJoin *byte       `json:"permit_join,omitempty"`
 	Reset      *Reset      `json:"reset,omitempty"` // SYS_RESET_IND
 	EnergyScan *EnergyScan `json:"energy_scan,omitempty"`
+	// The stick's answer (SRSP) to one of our requests, where it is just a
+	// status: for AF_DATA_REQUEST, whether it accepted the message for
+	// sending (delivery is confirmed later, by AF_DATA_CONFIRM).
+	Accepted   *Accepted   `json:"accepted,omitempty"`
+	DeviceInfo *DeviceInfo `json:"device_info,omitempty"` // UTIL_GET_DEVICE_INFO response
+	Version    *Version    `json:"version,omitempty"`     // SYS_VERSION response
 }
 
 // IEEE is a device's 64-bit address, shown most significant byte first.
@@ -109,11 +115,54 @@ type EnergyScan struct {
 	Energy   []byte `json:"energy"` // per scanned channel, lowest first
 }
 
+type Accepted struct {
+	Cmd0   byte `json:"cmd0"` // the response's CMD0 and CMD1
+	Cmd1   byte `json:"cmd1"`
+	Status byte `json:"status"`
+}
+
+type DeviceInfo struct {
+	IEEE     IEEE     `json:"ieee"`
+	Short    uint16   `json:"short"`
+	State    byte     `json:"state"`
+	Children []uint16 `json:"children"` // devices that joined through the stick
+}
+
+// statusResponses are the SRSPs that consist of a status byte.
+var statusResponses = map[[2]byte]bool{
+	{0x64, 0x00}: true, // AF_REGISTER
+	{0x64, 0x01}: true, // AF_DATA_REQUEST
+	{0x65, 0x36}: true, // ZDO_MGMT_PERMIT_JOIN_REQ
+	{0x65, 0x37}: true, // ZDO_MGMT_NWK_UPDATE_REQ
+	{0x65, 0x3e}: true, // ZDO_MSG_CB_REGISTER
+	{0x65, 0x40}: true, // ZDO_STARTUP_FROM_APP
+	{0x6f, 0x05}: true, // APP_CNF_BDB_START_COMMISSIONING
+	{0x6f, 0x08}: true, // APP_CNF_BDB_SET_CHANNEL
+}
+
 // Decode decodes the frames we understand; for others it returns nil.
 func Decode(dir znp.Direction, f znp.Frame) *Message {
 	d := f.Data
 	key := [2]byte{f.Cmd0, f.Cmd1}
 	switch {
+	case statusResponses[key] && len(d) == 1:
+		return &Message{Accepted: &Accepted{Cmd0: f.Cmd0, Cmd1: f.Cmd1, Status: d[0]}}
+	case key == [2]byte{0x67, 0x00} && len(d) >= 14 && d[0] == 0: // UTIL_GET_DEVICE_INFO
+		n := int(d[13])
+		if len(d) < 14+2*n {
+			return nil
+		}
+		di := &DeviceInfo{IEEE: ieee(d[1:]), Short: le16(d[9:]), State: d[12], Children: []uint16{}}
+		for i := 0; i < n; i++ {
+			di.Children = append(di.Children, le16(d[14+2*i:]))
+		}
+		return &Message{DeviceInfo: di}
+	case key == [2]byte{0x61, 0x02}: // SYS_VERSION
+		v, err := parseVersion(d)
+		if err != nil {
+			return nil
+		}
+		return &Message{Version: &v}
 	case dir == znp.In && key == [2]byte{0x44, 0x81}: // AF_INCOMING_MSG
 		m, err := parseIncomingMsg(d)
 		if err != nil {
@@ -236,6 +285,38 @@ func (m *Message) String() string {
 		return fmt.Sprintf("open the network for joining for %d s", *m.PermitJoin)
 	case m.Reset != nil:
 		return fmt.Sprintf("stick reset (reason %d), Z-Stack %s", m.Reset.Reason, m.Reset.Release)
+	case m.Accepted != nil:
+		a := m.Accepted
+		if a.Cmd0 == 0x64 && a.Cmd1 == 0x01 {
+			if a.Status == 0 {
+				return "stick accepted the message for sending"
+			}
+			return "stick REFUSED to send the message: " + znpStatusName(a.Status)
+		}
+		name := znp.Frame{Cmd0: a.Cmd0, Cmd1: a.Cmd1}.Name()
+		switch {
+		case a.Status == 0:
+			return "stick: " + name + " ok"
+		case a.Cmd0 == 0x64 && a.Cmd1 == 0x00 && a.Status == statusDupEntry:
+			return "stick: AF_REGISTER ok (endpoint was already registered)"
+		case a.Cmd0 == 0x65 && a.Cmd1 == 0x40:
+			// ZDO_STARTUP_FROM_APP: 0 restored, 1 new network, 2 left, not started.
+			return fmt.Sprintf("stick: %s, state %d", name, a.Status)
+		}
+		return "stick: " + name + " FAILED: " + znpStatusName(a.Status)
+	case m.DeviceInfo != nil:
+		di := m.DeviceInfo
+		state, ok := deviceStates[di.State]
+		if !ok {
+			state = fmt.Sprintf("state 0x%02x", di.State)
+		}
+		ch := make([]string, len(di.Children))
+		for i, c := range di.Children {
+			ch[i] = fmt.Sprintf("0x%04x", c)
+		}
+		return fmt.Sprintf("stick %s, short 0x%04x, %s, %d devices: %s", di.IEEE, di.Short, state, len(ch), strings.Join(ch, " "))
+	case m.Version != nil:
+		return fmt.Sprintf("stick firmware: Z-Stack %s, build %d", m.Version.Release, m.Version.Build)
 	case m.EnergyScan != nil:
 		var parts []string
 		i := 0
