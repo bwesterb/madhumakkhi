@@ -12,8 +12,9 @@ import (
 	"github.com/bwesterb/madhumakkhi/znp"
 )
 
-// fakeStick answers like our ZBDongle-P with Z-Stack 20250321.
-func fakeStick(t *testing.T, conn net.Conn) {
+// fakeStick answers like our ZBDongle-P with Z-Stack 20250321. Data
+// requests (AF_DATA_REQUEST) go to sent, if not nil.
+func fakeStick(t *testing.T, conn net.Conn, sent chan<- []byte) {
 	write := func(cmd0, cmd1 byte, data ...byte) {
 		pkt, _ := znp.Frame{Cmd0: cmd0, Cmd1: cmd1, Data: data}.Marshal()
 		conn.Write(pkt)
@@ -30,6 +31,13 @@ func fakeStick(t *testing.T, conn net.Conn) {
 			write(0x61, 0x01, 0x59, 0x06)
 		case "\x21\x02": // SYS_VERSION
 			write(0x61, 0x02, 0x02, 0x01, 0x02, 0x07, 0x01, 0xd1, 0xfe, 0x34, 0x01, 0x00)
+		case "\x24\x00": // AF_REGISTER
+			write(0x64, 0x00, 0x00)
+		case "\x24\x01": // AF_DATA_REQUEST
+			write(0x64, 0x01, 0x00)
+			if sent != nil {
+				sent <- append([]byte(nil), buf[4:n-1]...)
+			}
 		case "\x41\x00": // SYS_RESET_REQ: no SRSP, a SYS_RESET_IND later
 			write(0x41, 0x80, 0x00, 0x02, 0x01, 0x02, 0x07, 0x01)
 		default:
@@ -40,7 +48,7 @@ func fakeStick(t *testing.T, conn net.Conn) {
 
 func TestDaemon(t *testing.T) {
 	a, b := net.Pipe()
-	go fakeStick(t, b)
+	go fakeStick(t, b, nil)
 	defer b.Close()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -143,5 +151,59 @@ func TestLogStringRedactsNV(t *testing.T) {
 	}
 	if s := logString(znp.Frame{Cmd0: 0x21, Cmd1: 0x02}); !strings.Contains(s, "SYS_VERSION") {
 		t.Fatalf("other frames changed: %s", s)
+	}
+}
+
+func TestAnswersTimeRead(t *testing.T) {
+	a, b := net.Pipe()
+	sent := make(chan []byte, 1)
+	go fakeStick(t, b, sent)
+	defer b.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	d := &Daemon{Device: "fake", TimeEpoch: EpochUnix}
+	if err := d.open(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+
+	// A knob (0x1234, endpoint 1) reads Time and LocalTime from our
+	// endpoint 1, with ZCL sequence number 0x2a.
+	zclRead := []byte{0x00, 0x2a, 0x00, 0x00, 0x00, 0x07, 0x00}
+	msg := []byte{0x00, 0x00, 0x0a, 0x00, 0x34, 0x12, 0x01, 0x01, 0x00, 0xa0, 0x00,
+		0, 0, 0, 0, 0x05, byte(len(zclRead))}
+	msg = append(msg, zclRead...)
+	msg = append(msg, 0x34, 0x12, 0x1e) // Z-Stack 3: MAC source, radius
+	pkt, _ := znp.NewFrame(znp.AREQ, znp.AF, afIncomingMsg, msg).Marshal()
+	before := time.Now().Unix()
+	b.Write(pkt)
+
+	var req []byte
+	select {
+	case req = <-sent:
+	case <-ctx.Done():
+		t.Fatal("no answer")
+	}
+	// DstAddr DstEndpoint SrcEndpoint ClusterId TransId Options Radius Len
+	if req[0] != 0x34 || req[1] != 0x12 || req[2] != 1 || req[3] != 1 || req[4] != 0x0a || req[5] != 0 {
+		t.Fatalf("addressed wrong: % x", req)
+	}
+	z := req[10:]
+	if int(req[9]) != len(z) {
+		t.Fatalf("length %d, data % x", req[9], z)
+	}
+	// Read Attributes Response, server to client, no default response, same seq.
+	if z[0] != 0x18 || z[1] != 0x2a || z[2] != 0x01 {
+		t.Fatalf("ZCL header % x", z[:3])
+	}
+	if z[3] != 0 || z[4] != 0 || z[5] != 0 || z[6] != 0xe2 {
+		t.Fatalf("Time record % x", z[3:7])
+	}
+	got := int64(uint32(z[7]) | uint32(z[8])<<8 | uint32(z[9])<<16 | uint32(z[10])<<24)
+	if got < before || got > time.Now().Unix() {
+		t.Fatalf("time %d, now %d", got, before)
+	}
+	if z[11] != 0x07 || z[12] != 0 || z[13] != 0 || z[14] != 0x23 || len(z) != 19 {
+		t.Fatalf("LocalTime record % x", z[11:])
 	}
 }

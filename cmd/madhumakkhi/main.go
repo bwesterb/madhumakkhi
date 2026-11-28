@@ -27,7 +27,8 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `usage: madhumakkhi [-socket path] <command> [args]
 
 commands:
-  daemon [-device path] [-v]   run the daemon (owns the stick)
+  daemon [-device path] [-v] [-time-epoch unix|zigbee]
+                               run the daemon (owns the stick)
   status                       show the daemon's status
   znp CMD0 CMD1 [data ...]     send an MT command, e.g. "znp 21 02"
   watch                        print every frame sent and received
@@ -71,10 +72,20 @@ func runDaemon(ctx context.Context, socket string, args []string) error {
 	fs := flag.NewFlagSet("daemon", flag.ExitOnError)
 	device := fs.String("device", "/dev/zigbee", "the stick's serial device")
 	verbose := fs.Bool("v", false, "log every frame")
+	epoch := fs.String("time-epoch", "unix", `how to count time for devices reading the Time cluster: "zigbee" (seconds since 2000, the standard) or "unix" (since 1970, what Sonoff devices expect)`)
 	fs.Parse(args)
+	var te madhumakkhi.TimeEpoch
+	switch *epoch {
+	case "zigbee":
+		te = madhumakkhi.EpochZigbee
+	case "unix":
+		te = madhumakkhi.EpochUnix
+	default:
+		return fmt.Errorf("-time-epoch %q: want zigbee or unix", *epoch)
+	}
 
 	log.SetFlags(log.LstdFlags)
-	d := &madhumakkhi.Daemon{Device: *device, Verbose: *verbose}
+	d := &madhumakkhi.Daemon{Device: *device, Verbose: *verbose, TimeEpoch: te}
 	openCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err := d.Open(openCtx); err != nil {

@@ -42,6 +42,8 @@ func parseVersion(d []byte) (Version, error) {
 type Daemon struct {
 	Device  string
 	Verbose bool // log every frame
+	// TimeEpoch is how we count time when devices read the Time cluster.
+	TimeEpoch TimeEpoch
 
 	conn    *znp.Conn
 	events  hub
@@ -75,6 +77,10 @@ func (d *Daemon) open(ctx context.Context, port io.ReadWriteCloser) error {
 		return err
 	}
 	log.Printf("stick on %s: Z-Stack release %s, build %d", d.Device, d.version.Release, d.version.Build)
+	if err := d.registerEndpoint(ctx); err != nil {
+		d.conn.Close()
+		return err
+	}
 	return nil
 }
 
@@ -83,6 +89,28 @@ func (d *Daemon) onFrame(dir znp.Direction, f znp.Frame) {
 		log.Printf("%s %s", dir, logString(f))
 	}
 	d.events.publish(newEvent(dir, f))
+	if dir != znp.In || f.Type() != znp.AREQ {
+		return
+	}
+	switch {
+	case f.Subsystem() == znp.AF && f.ID() == afIncomingMsg:
+		m, err := parseIncomingMsg(f.Data)
+		if err != nil {
+			log.Print(err)
+			return
+		}
+		go d.handleIncoming(m)
+	case f.Subsystem() == znp.SYS && f.ID() == 0x80: // SYS_RESET_IND
+		// The stick restarted and forgot our endpoint.
+		log.Printf("stick reset (SYS_RESET_IND % x); registering our endpoint again", f.Data)
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := d.registerEndpoint(ctx); err != nil {
+				log.Print(err)
+			}
+		}()
+	}
 }
 
 // Done is closed when the connection to the stick stops.

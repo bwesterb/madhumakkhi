@@ -23,11 +23,22 @@ with a small HTTP/JSON API, also usable with `curl --unix-socket`:
 `POST /znp` passes anything through, including writes to the stick's NV
 memory: it can break the network. Every command is logged.
 
+What the daemon answers by itself
+---------------------------------
+
+- It registers endpoint 1 (Home Automation profile) on the stick, listing
+  the Time cluster, again after the stick resets.
+- Time (cluster 0x000a): Read Attributes from a device get a Read Attributes
+  Response with the time, time zone and DST of the daemon's local zone, as
+  Zigbee2MQTT computes them. `-time-epoch unix` (the default) counts from
+  1970 as Sonoff devices expect; `-time-epoch zigbee` from 2000, the standard.
+
 Packages
 --------
 
 - `znp`: the serial Monitor and Test protocol from TI SWRA198: frames,
   one synchronous request at a time, notifications.
+- `zcl`: ZCL frame headers, data types, read records.
 - `madhumakkhi`: the daemon, its API and a client.
 
 Status
