@@ -129,3 +129,19 @@ func TestParseHex(t *testing.T) {
 		t.Errorf("empty: % x, %v", b, err)
 	}
 }
+
+func TestLogStringRedactsNV(t *testing.T) {
+	key := "21 09 62 00 00 10 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10"
+	b, _ := parseHex(key)
+	s := logString(znp.Frame{Cmd0: b[0], Cmd1: b[1], Data: b[2:]})
+	if strings.Contains(s, "0f") || !strings.Contains(s, "[62 00]") || !strings.Contains(s, "+18 bytes") {
+		t.Fatalf("not redacted: %s", s)
+	}
+	rsp := logString(znp.Frame{Cmd0: 0x61, Cmd1: 0x08, Data: []byte{0, 16, 0xaa, 0xbb}})
+	if strings.Contains(rsp, "aa") {
+		t.Fatalf("NV read response not redacted: %s", rsp)
+	}
+	if s := logString(znp.Frame{Cmd0: 0x21, Cmd1: 0x02}); !strings.Contains(s, "SYS_VERSION") {
+		t.Fatalf("other frames changed: %s", s)
+	}
+}

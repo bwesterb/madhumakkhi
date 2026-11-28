@@ -80,7 +80,7 @@ func (d *Daemon) open(ctx context.Context, port io.ReadWriteCloser) error {
 
 func (d *Daemon) onFrame(dir znp.Direction, f znp.Frame) {
 	if d.Verbose {
-		log.Printf("%s %v", dir, f)
+		log.Printf("%s %s", dir, logString(f))
 	}
 	d.events.publish(newEvent(dir, f))
 }

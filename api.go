@@ -102,7 +102,7 @@ func (d *Daemon) handleZNP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := znp.Frame{Cmd0: cmd[0], Cmd1: cmd[1], Data: data}
-	log.Printf("api: %v", f)
+	log.Printf("api: %s", logString(f))
 
 	switch f.Type() {
 	case znp.SREQ:
