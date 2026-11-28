@@ -1,0 +1,37 @@
+madhumakkhi
+===========
+
+A small Zigbee coordinator daemon for TI Z-Stack sticks (such as the Sonoff
+ZBDongle-P), written to control radiator knobs and read sensors at home.
+It stays close to the wire: it passes the stick's messages through rather
+than modelling devices.
+
+    madhumakkhi daemon [-device /dev/zigbee] [-v]   # owns the stick
+    madhumakkhi status
+    madhumakkhi znp 21 02                           # send an MT command
+    madhumakkhi watch                               # every frame, both ways
+
+The daemon listens on a Unix socket (`/run/madhumakkhi/sock`, mode 0660)
+with a small HTTP/JSON API, also usable with `curl --unix-socket`:
+
+| Request          | Body / result                                                  |
+|------------------|----------------------------------------------------------------|
+| `GET /status`    | device, start time, stick firmware                             |
+| `POST /znp`      | `{"cmd":"21 02","data":""}` → the SRSP, or `{}` for an AREQ    |
+| `GET /events`    | stream of JSON lines, one per frame sent or received           |
+
+`POST /znp` passes anything through, including writes to the stick's NV
+memory: it can break the network. Every command is logged.
+
+Packages
+--------
+
+- `znp`: the serial Monitor and Test protocol from TI SWRA198: frames,
+  one synchronous request at a time, notifications.
+- `madhumakkhi`: the daemon, its API and a client.
+
+Status
+------
+
+First iteration: talks to the stick. Next: forming or resuming the network,
+joining devices, and sending and receiving ZCL frames.

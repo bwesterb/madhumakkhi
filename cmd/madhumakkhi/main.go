@@ -1,0 +1,148 @@
+// Command madhumakkhi runs the Zigbee daemon, or talks to it.
+//
+//	madhumakkhi daemon [-device /dev/zigbee] [-v]
+//	madhumakkhi status
+//	madhumakkhi znp 21 02 [data ...]
+//	madhumakkhi watch
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/bwesterb/madhumakkhi"
+)
+
+const defaultSocket = "/run/madhumakkhi/sock"
+
+func usage() {
+	fmt.Fprintf(os.Stderr, `usage: madhumakkhi [-socket path] <command> [args]
+
+commands:
+  daemon [-device path] [-v]   run the daemon (owns the stick)
+  status                       show the daemon's status
+  znp CMD0 CMD1 [data ...]     send an MT command, e.g. "znp 21 02"
+  watch                        print every frame sent and received
+
+The socket defaults to %s.
+`, defaultSocket)
+	os.Exit(2)
+}
+
+func main() {
+	log.SetFlags(0)
+	socket := flag.String("socket", defaultSocket, "the daemon's Unix socket")
+	flag.Usage = usage
+	flag.Parse()
+	if flag.NArg() < 1 {
+		usage()
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	args := flag.Args()[1:]
+	var err error
+	switch flag.Arg(0) {
+	case "daemon":
+		err = runDaemon(ctx, *socket, args)
+	case "status":
+		err = status(ctx, *socket)
+	case "znp":
+		err = sendZNP(ctx, *socket, args)
+	case "watch":
+		err = watch(ctx, *socket)
+	default:
+		usage()
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+
+func runDaemon(ctx context.Context, socket string, args []string) error {
+	fs := flag.NewFlagSet("daemon", flag.ExitOnError)
+	device := fs.String("device", "/dev/zigbee", "the stick's serial device")
+	verbose := fs.Bool("v", false, "log every frame")
+	fs.Parse(args)
+
+	log.SetFlags(log.LstdFlags)
+	d := &madhumakkhi.Daemon{Device: *device, Verbose: *verbose}
+	openCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := d.Open(openCtx); err != nil {
+		return err
+	}
+	defer d.Close()
+
+	// Stop serving when the stick goes away, and exit with an error then,
+	// so that systemd restarts us.
+	serveCtx, stopServing := context.WithCancelCause(ctx)
+	defer stopServing(nil)
+	errStick := fmt.Errorf("lost the stick")
+	go func() {
+		select {
+		case <-d.Done():
+			stopServing(fmt.Errorf("%w: %v", errStick, d.Err()))
+		case <-serveCtx.Done():
+		}
+	}()
+	log.Printf("listening on %s", socket)
+	if err := d.Serve(serveCtx, socket); err != nil {
+		return err
+	}
+	if cause := context.Cause(serveCtx); errors.Is(cause, errStick) {
+		return cause
+	}
+	return nil
+}
+
+func status(ctx context.Context, socket string) error {
+	s, err := madhumakkhi.NewClient(socket).Status(ctx)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("device   %s\nstarted  %s\nfirmware Z-Stack %s, build %d (transport rev %d, product %d)\n",
+		s.Device, s.Started.Format(time.RFC3339), s.Version.Release, s.Version.Build,
+		s.Version.TransportRev, s.Version.Product)
+	return nil
+}
+
+func sendZNP(ctx context.Context, socket string, args []string) error {
+	if len(args) < 2 {
+		return fmt.Errorf("usage: znp CMD0 CMD1 [data ...]")
+	}
+	req := madhumakkhi.ZNPRequest{
+		Cmd:  args[0] + " " + args[1],
+		Data: strings.Join(args[2:], " "),
+	}
+	rsp, err := madhumakkhi.NewClient(socket).ZNP(ctx, req)
+	if err != nil {
+		return err
+	}
+	if rsp.Cmd != "" {
+		fmt.Printf("%s %s [%s]\n", rsp.Cmd, rsp.Name, rsp.Data)
+	}
+	return nil
+}
+
+func watch(ctx context.Context, socket string) error {
+	return madhumakkhi.NewClient(socket).Events(ctx, func(e madhumakkhi.Event) {
+		name := e.Name
+		if name == "" {
+			name = "?"
+		}
+		arrow := "<-"
+		if e.Dir == "out" {
+			arrow = "->"
+		}
+		fmt.Printf("%s %s %s %s %s [%s]\n", e.Time.Format("15:04:05.000"), arrow, e.Type, e.Cmd, name, e.Data)
+	})
+}

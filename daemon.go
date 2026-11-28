@@ -1,0 +1,95 @@
+// Package madhumakkhi runs a Zigbee network on a TI Z-Stack stick and lets
+// clients send and watch the stick's messages over a Unix socket.
+package madhumakkhi
+
+import (
+	"context"
+	"encoding/binary"
+	"fmt"
+	"io"
+	"log"
+	"time"
+
+	"github.com/bwesterb/madhumakkhi/znp"
+)
+
+// Version is what SYS_VERSION reports about the stick's firmware.
+type Version struct {
+	TransportRev byte   `json:"transport_rev"`
+	Product      byte   `json:"product"`
+	Release      string `json:"release"`
+	// Build is the firmware's build date as YYYYMMDD. Koenkk's Z-Stack
+	// builds append it to the response; TI's documentation doesn't have it.
+	Build uint32 `json:"build,omitempty"`
+}
+
+func parseVersion(d []byte) (Version, error) {
+	if len(d) < 5 {
+		return Version{}, fmt.Errorf("SYS_VERSION: %d bytes, want at least 5", len(d))
+	}
+	v := Version{
+		TransportRev: d[0],
+		Product:      d[1],
+		Release:      fmt.Sprintf("%d.%d.%d", d[2], d[3], d[4]),
+	}
+	if len(d) >= 9 {
+		v.Build = binary.LittleEndian.Uint32(d[5:9])
+	}
+	return v, nil
+}
+
+// Daemon owns the connection to the stick.
+type Daemon struct {
+	Device  string
+	Verbose bool // log every frame
+
+	conn    *znp.Conn
+	events  hub
+	started time.Time
+	version Version
+}
+
+// Open opens the stick and checks that it answers.
+func (d *Daemon) Open(ctx context.Context) error {
+	port, err := znp.OpenPort(d.Device)
+	if err != nil {
+		return err
+	}
+	return d.open(ctx, port)
+}
+
+func (d *Daemon) open(ctx context.Context, port io.ReadWriteCloser) error {
+	d.started = time.Now()
+	d.conn = znp.NewConn(port, d.onFrame)
+	if _, err := d.conn.Request(ctx, znp.NewFrame(znp.SREQ, znp.SYS, 0x01, nil)); err != nil {
+		d.conn.Close()
+		return fmt.Errorf("stick doesn't answer SYS_PING: %w", err)
+	}
+	rsp, err := d.conn.Request(ctx, znp.NewFrame(znp.SREQ, znp.SYS, 0x02, nil))
+	if err != nil {
+		d.conn.Close()
+		return fmt.Errorf("SYS_VERSION: %w", err)
+	}
+	if d.version, err = parseVersion(rsp.Data); err != nil {
+		d.conn.Close()
+		return err
+	}
+	log.Printf("stick on %s: Z-Stack release %s, build %d", d.Device, d.version.Release, d.version.Build)
+	return nil
+}
+
+func (d *Daemon) onFrame(dir znp.Direction, f znp.Frame) {
+	if d.Verbose {
+		log.Printf("%s %v", dir, f)
+	}
+	d.events.publish(newEvent(dir, f))
+}
+
+// Done is closed when the connection to the stick stops.
+func (d *Daemon) Done() <-chan struct{} { return d.conn.Done() }
+
+// Err says why the connection to the stick stopped.
+func (d *Daemon) Err() error { return d.conn.Err() }
+
+// Close closes the stick.
+func (d *Daemon) Close() error { return d.conn.Close() }
