@@ -126,6 +126,9 @@ func (d *Daemon) writeExternal(knob, from Device, centi int16) {
 
 // delivered handles AF_DATA_CONFIRM for our writes.
 func (d *Daemon) delivered(trans, status byte) {
+	if d.sp.delivered(trans, status) {
+		return
+	}
 	d.pt.mu.Lock()
 	defer d.pt.mu.Unlock()
 	p, ok := d.pt.pending[trans]

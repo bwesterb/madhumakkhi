@@ -65,6 +65,7 @@ type Daemon struct {
 	devices      devices
 	live         live
 	pt           passthrough
+	sp           setpointSync
 	netMu        sync.Mutex // one ensureNetwork at a time
 	stateChanges chan byte  // ZDO_STATE_CHANGE_IND states
 }
@@ -131,6 +132,7 @@ func (d *Daemon) open(ctx context.Context, port io.ReadWriteCloser) error {
 		return err
 	}
 	go d.saveStatePeriodically()
+	go d.followSetpoint()
 	return nil
 }
 
@@ -177,6 +179,7 @@ func (d *Daemon) onFrame(dir znp.Direction, f znp.Frame) {
 		case m.ZCL != nil:
 			d.live.update(m.ZCL, e.Time)
 			d.passOn(m.ZCL)
+			d.watchSetpoint(m.ZCL)
 		case m.Delivery != nil:
 			d.delivered(m.Delivery.TransID, m.Delivery.Status)
 		case m.Joined != nil:
