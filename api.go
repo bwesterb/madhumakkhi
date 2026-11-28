@@ -182,11 +182,7 @@ type NameRequest struct {
 }
 
 func (d *Daemon) handleDevices(w http.ResponseWriter, r *http.Request) {
-	l := d.devices.list()
-	if l == nil {
-		l = []Device{}
-	}
-	writeJSON(w, http.StatusOK, l)
+	writeJSON(w, http.StatusOK, d.live.status(d.devices.list()))
 }
 
 func (d *Daemon) handleName(w http.ResponseWriter, r *http.Request) {

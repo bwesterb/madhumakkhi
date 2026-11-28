@@ -58,6 +58,7 @@ type Daemon struct {
 
 	network      *network
 	devices      devices
+	live         live
 	netMu        sync.Mutex // one ensureNetwork at a time
 	stateChanges chan byte  // ZDO_STATE_CHANGE_IND states
 }
@@ -117,10 +118,14 @@ func (d *Daemon) onFrame(dir znp.Direction, f znp.Frame) {
 	e := newEvent(dir, f)
 	if m := e.Decoded; m != nil {
 		switch {
+		case m.ZCL != nil:
+			d.live.update(m.ZCL, e.Time)
 		case m.Joined != nil:
-			d.devices.seen(m.Joined.IEEE, m.Joined.Short)
+			prev, _ := d.devices.seen(m.Joined.IEEE, m.Joined.Short)
+			d.live.moved(prev, m.Joined.Short)
 		case m.Announce != nil:
-			d.devices.seen(m.Announce.IEEE, m.Announce.Short)
+			prev, _ := d.devices.seen(m.Announce.IEEE, m.Announce.Short)
+			d.live.moved(prev, m.Announce.Short)
 		}
 		m.Names = d.devices.names(m.shorts())
 	}

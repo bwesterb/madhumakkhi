@@ -101,9 +101,9 @@ func (c *Client) Events(ctx context.Context, fn func(Event)) error {
 	return sc.Err()
 }
 
-// Devices returns the device list.
-func (c *Client) Devices(ctx context.Context) ([]Device, error) {
-	var l []Device
+// Devices returns the devices with what the daemon last heard from them.
+func (c *Client) Devices(ctx context.Context) ([]DeviceStatus, error) {
+	var l []DeviceStatus
 	err := c.do(ctx, http.MethodGet, "/devices", nil, &l)
 	return l, err
 }

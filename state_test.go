@@ -58,7 +58,9 @@ func TestDevices(t *testing.T) {
 		t.Fatal("bad name accepted")
 	}
 	// The kitchen knob rejoins with a new short address.
-	ds.seen(0xcc36bbfffedfa48e, 0x1234)
+	if prev, _ := ds.seen(0xcc36bbfffedfa48e, 0x1234); prev != 0xb77f {
+		t.Fatalf("previous short 0x%04x", prev)
+	}
 	if n := ds.names([]uint16{0x1234, 0x450f}); n[0x1234] != "kitchen" || len(n) != 1 {
 		t.Fatalf("names %v", n)
 	}

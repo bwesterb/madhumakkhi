@@ -175,12 +175,33 @@ func listDevices(ctx context.Context, socket string) error {
 	if err != nil {
 		return err
 	}
-	for _, d := range l {
+	now := time.Now()
+	for i, d := range l {
+		if i > 0 {
+			fmt.Println()
+		}
 		name := d.Name
 		if name == "" {
-			name = "-"
+			name = "(unnamed)"
 		}
-		fmt.Printf("%-16s %s  %s  %s\n", name, d.Short, d.IEEE, d.Model)
+		fmt.Printf("%s  %s %s %s  seen %s", name, d.Model, d.Short, d.IEEE, madhumakkhi.Ago(d.LastSeen, now))
+		if d.LinkQuality != 0 {
+			fmt.Printf(", LQI %d", d.LinkQuality)
+		}
+		fmt.Println()
+		// One line per cluster.
+		for j := 0; j < len(d.Values); {
+			v := d.Values[j]
+			var parts []string
+			for ; j < len(d.Values) && d.Values[j].Cluster == v.Cluster && d.Values[j].Endpoint == v.Endpoint; j++ {
+				parts = append(parts, d.Values[j].String())
+			}
+			ep := ""
+			if v.Endpoint != 1 {
+				ep = fmt.Sprintf(" (endpoint %d)", v.Endpoint)
+			}
+			fmt.Printf("  %s%s: %s\n", madhumakkhi.ClusterName(v.Cluster), ep, strings.Join(parts, ", "))
+		}
 	}
 	return nil
 }

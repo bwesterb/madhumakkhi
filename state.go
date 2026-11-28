@@ -98,28 +98,29 @@ type devices struct {
 var nameRE = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
 // seen records a device's short address, from a join or an announce. It
-// returns the device and whether it is new.
-func (ds *devices) seen(ieee IEEE, short uint16) (*Device, bool) {
+// returns the short address the device had before, and whether it is new.
+func (ds *devices) seen(ieee IEEE, short uint16) (prev uint16, isNew bool) {
 	ds.mu.Lock()
 	defer ds.mu.Unlock()
 	if ds.state == nil {
-		return nil, false
+		return short, false
 	}
 	for _, d := range ds.state.Devices {
 		if d.IEEE == ieee {
+			prev = uint16(d.Short)
 			if d.Short != Short(short) {
 				log.Printf("device %s: short address %s → %s", d.label(), d.Short, Short(short))
 				d.Short = Short(short)
 				ds.saveLocked()
 			}
-			return d, false
+			return prev, false
 		}
 	}
 	d := &Device{IEEE: ieee, Short: Short(short)}
 	ds.state.Devices = append(ds.state.Devices, d)
 	log.Printf("new device %s (%s)", d.Short, d.IEEE)
 	ds.saveLocked()
-	return d, true
+	return short, true
 }
 
 func (ds *devices) saveLocked() {
