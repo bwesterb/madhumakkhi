@@ -214,11 +214,50 @@ func writeMunin(w io.Writer, l []madhumakkhi.DeviceStatus, config bool, now time
 	}
 }
 
+// writeBoiler graphs the boiler: the share of time burning, pumping and
+// heating hot water, and burner starts per hour, from the daemon's
+// counters (DERIVE: munin computes the rates; a restart of the daemon
+// resets them, which min 0 drops).
+func writeBoiler(w io.Writer, b madhumakkhi.BoilerStatus, config bool) {
+	if b.Gateway == "" {
+		return
+	}
+	known := !b.Seen.IsZero()
+	val := func(f float64) string {
+		if !known {
+			return "U"
+		}
+		return fmt.Sprintf("%.0f", f)
+	}
+	fmt.Fprintln(w, "multigraph madhumakkhi_boiler")
+	if config {
+		fmt.Fprint(w, "graph_title Boiler: share of time\ngraph_vlabel %\ngraph_category heating\ngraph_args --lower-limit 0 --upper-limit 100\n")
+		fmt.Fprint(w, "graph_info From the InComfort gateway, read every 30 s.\n")
+		for _, f := range [][2]string{{"burning", "burner on"}, {"pumping", "pump on"}, {"tapping", "hot water"}} {
+			fmt.Fprintf(w, "%s.label %s\n%s.type DERIVE\n%s.min 0\n%s.cdef %s,100,*\n", f[0], f[1], f[0], f[0], f[0], f[0])
+		}
+	} else {
+		fmt.Fprintf(w, "burning.value %s\npumping.value %s\ntapping.value %s\n", val(b.BurnSeconds), val(b.PumpSeconds), val(b.TapSeconds))
+	}
+	fmt.Fprintln(w, "multigraph madhumakkhi_boiler_starts")
+	if config {
+		fmt.Fprint(w, "graph_title Boiler: burner starts\ngraph_vlabel starts per hour\ngraph_category heating\ngraph_args --lower-limit 0\n")
+		fmt.Fprint(w, "starts.label starts\nstarts.type DERIVE\nstarts.min 0\nstarts.cdef starts,3600,*\n")
+	} else {
+		fmt.Fprintf(w, "starts.value %s\n", val(float64(b.Starts)))
+	}
+}
+
 func munin(ctx context.Context, socket string, args []string) error {
-	l, err := madhumakkhi.NewClient(socket).Devices(ctx)
+	c := madhumakkhi.NewClient(socket)
+	l, err := c.Devices(ctx)
 	if err != nil {
 		return err
 	}
-	writeMunin(os.Stdout, l, len(args) > 0 && args[0] == "config", time.Now())
+	config := len(args) > 0 && args[0] == "config"
+	writeMunin(os.Stdout, l, config, time.Now())
+	if b, err := c.Boiler(ctx); err == nil {
+		writeBoiler(os.Stdout, b, config)
+	}
 	return nil
 }

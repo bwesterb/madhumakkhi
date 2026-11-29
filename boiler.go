@@ -21,7 +21,7 @@ import (
 // boilerStart below, stopping boilerStop below) and a knob in it reports
 // heating, so that its valve is open.
 const (
-	boilerPoll  = time.Minute
+	boilerPoll  = 30 * time.Second
 	boilerIdle  = 15               // °C: the thermostat's setpoint while no room asks for heat
 	boilerMax   = 28               // °C
 	boilerStart = 0.3              // °C below target
@@ -47,8 +47,18 @@ type BoilerStatus struct {
 	FlowTemp float64   `json:"flow_temp"`
 	Pressure float64   `json:"pressure"`
 	Burning  bool      `json:"burning"`
+	Pumping  bool      `json:"pumping"`
+	Tapping  bool      `json:"tapping"` // hot water
 	Display  string    `json:"display"`
 	Demand   []string  `json:"demand,omitempty"` // rooms asking for heat
+
+	// Counters since the daemon started, from the readings: seconds in
+	// each state (the state of a reading counts until the next one), and
+	// burner starts.
+	BurnSeconds float64 `json:"burn_seconds"`
+	PumpSeconds float64 `json:"pump_seconds"`
+	TapSeconds  float64 `json:"tap_seconds"`
+	Starts      uint64  `json:"starts"`
 }
 
 type boiler struct {
@@ -154,12 +164,32 @@ func (d *Daemon) readGateway() {
 	if b.status.Error != "" {
 		log.Printf("boiler: gateway %s answers again", host)
 	}
+	now := time.Now()
+	prev := b.status
 	b.heater = h
 	b.status = BoilerStatus{
-		Gateway: host, Seen: time.Now(),
+		Gateway: host, Seen: now,
 		RoomTemp: round2(h.RoomTemp), Setpoint: round2(h.Setpoint), Want: b.want,
 		FlowTemp: round2(h.HeaterTemp), Pressure: round2(h.Pressure),
-		Burning: h.IsBurning, Display: h.DisplayCode, Demand: b.status.Demand,
+		Burning: h.IsBurning, Pumping: h.IsPumping, Tapping: h.IsTapping,
+		Display: h.DisplayCode, Demand: prev.Demand,
+		BurnSeconds: prev.BurnSeconds, PumpSeconds: prev.PumpSeconds,
+		TapSeconds: prev.TapSeconds, Starts: prev.Starts,
+	}
+	// Count the time since the last good reading in its state, if recent.
+	if dt := now.Sub(prev.Seen).Seconds(); !prev.Seen.IsZero() && dt <= 3*boilerPoll.Seconds() {
+		if prev.Burning {
+			b.status.BurnSeconds += dt
+		}
+		if prev.Pumping {
+			b.status.PumpSeconds += dt
+		}
+		if prev.Tapping {
+			b.status.TapSeconds += dt
+		}
+		if h.IsBurning && !prev.Burning {
+			b.status.Starts++
+		}
 	}
 }
 

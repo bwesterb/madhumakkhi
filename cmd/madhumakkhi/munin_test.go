@@ -58,3 +58,21 @@ func TestMunin(t *testing.T) {
 		}
 	}
 }
+
+func TestMuninBoiler(t *testing.T) {
+	var b strings.Builder
+	writeBoiler(&b, madhumakkhi.BoilerStatus{}, false)
+	if b.Len() != 0 {
+		t.Error("graphed without a gateway")
+	}
+	st := madhumakkhi.BoilerStatus{Gateway: "10.0.20.10", Seen: time.Now(), BurnSeconds: 90.4, PumpSeconds: 120, Starts: 3}
+	writeBoiler(&b, st, false)
+	if want := "multigraph madhumakkhi_boiler\nburning.value 90\npumping.value 120\ntapping.value 0\nmultigraph madhumakkhi_boiler_starts\nstarts.value 3\n"; b.String() != want {
+		t.Errorf("got\n%s", b.String())
+	}
+	b.Reset()
+	writeBoiler(&b, st, true)
+	if !strings.Contains(b.String(), "burning.type DERIVE\nburning.min 0\nburning.cdef burning,100,*\n") {
+		t.Errorf("config\n%s", b.String())
+	}
+}
