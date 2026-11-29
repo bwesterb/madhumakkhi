@@ -18,8 +18,8 @@ func TestMunin(t *testing.T) {
 		{Device: madhumakkhi.Device{Name: "office", Model: "TRVZB", Short: 0x450f}, LastSeen: now.Add(-90 * time.Second), LinkQuality: 142,
 			Values: []madhumakkhi.Value{val(0x0201, 0x0000, zcl.TypeInt16, 2480), val(0x0201, 0x0012, zcl.TypeInt16, 1500),
 				val(0x0201, 0x0029, zcl.TypeBitmap16, 1), val(0x0001, 0x0021, zcl.TypeUint8, 200)}},
-		{Device: madhumakkhi.Device{Name: "baby-sensor", Model: "SNZB-02P", Short: 0xe2eb}},
-		{Device: madhumakkhi.Device{Name: "baby", Model: "TRVZB", Short: 0xb8a0},
+		{Device: madhumakkhi.Device{Name: "baby-sensor", Model: "SNZB-02P", Short: 0xe2eb, Room: "baby"}},
+		{Device: madhumakkhi.Device{Name: "baby", Model: "TRVZB", Short: 0xb8a0, Room: "baby"},
 			Values: []madhumakkhi.Value{val(0x0201, 0x0000, zcl.TypeInt16, 2310), val(0xfc11, 0x600e, zcl.TypeUint8, 1)}},
 		{Device: madhumakkhi.Device{Short: 0x1234}}, // unnamed: left out
 	}
@@ -27,7 +27,7 @@ func TestMunin(t *testing.T) {
 	writeMunin(&b, l, false, now)
 	out := b.String()
 	for _, want := range []string{
-		"multigraph madhumakkhi_temperature\noffice_knob.value 24.80\noffice_set.value 15.00\nbaby_sensor.value U\nbaby_knob.value U\n",
+		"multigraph madhumakkhi_temperature\noffice_knob.value 24.80\noffice_set.value 15.00\nbaby_sensor.value U\nbaby_set.value U\n",
 		"multigraph madhumakkhi_heating\noffice.value 1\n",
 		"office.value 100.0\nbaby_sensor.value U\n",
 		"multigraph madhumakkhi_lqi\noffice.value 142\nbaby_sensor.value U\n",
@@ -36,6 +36,9 @@ func TestMunin(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "baby_knob") {
+		t.Error("knob temperature graphed in a room with a sensor")
 	}
 	if strings.Contains(out, "short_1234") {
 		t.Error("unnamed device graphed")
