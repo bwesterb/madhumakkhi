@@ -68,6 +68,7 @@ type Daemon struct {
 	live         live
 	pt           passthrough
 	rooms        rooms
+	boiler       boiler
 	netMu        sync.Mutex // one ensureNetwork at a time
 	stateChanges chan byte  // ZDO_STATE_CHANGE_IND states
 }
@@ -84,6 +85,7 @@ func (d *Daemon) Open(ctx context.Context) error {
 func (d *Daemon) open(ctx context.Context, port io.ReadWriteCloser) error {
 	d.started = time.Now()
 	d.stateChanges = make(chan byte, 16)
+	d.boiler.poke = make(chan struct{}, 1)
 	if d.NetworkPath != "" {
 		st, err := loadNetworkFile(d.NetworkPath)
 		if err == nil {
@@ -142,6 +144,7 @@ func (d *Daemon) open(ctx context.Context, port io.ReadWriteCloser) error {
 	}
 	go d.saveStatePeriodically()
 	go d.keepRooms()
+	go d.runBoiler()
 	return nil
 }
 
@@ -191,6 +194,9 @@ func (d *Daemon) onFrame(dir znp.Direction, f znp.Frame) {
 			d.live.update(m.ZCL, e.Time)
 			d.passOn(m.ZCL)
 			d.watchKnob(m.ZCL)
+			if c := m.ZCL.Cluster; c == clusterTemperature || c == clusterThermostat {
+				d.pokeBoiler()
+			}
 		case m.Delivery != nil:
 			d.delivered(m.Delivery.TransID, m.Delivery.Status)
 		case m.Joined != nil:

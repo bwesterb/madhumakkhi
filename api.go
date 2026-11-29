@@ -45,6 +45,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc("GET /events", d.handleEvents)
 	mux.HandleFunc("GET /devices", d.handleDevices)
 	mux.HandleFunc("GET /rooms", d.handleRooms)
+	mux.HandleFunc("GET /boiler", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, d.Boiler()) })
 	mux.HandleFunc("POST /rooms/{name}", d.handleSetRoom)
 	return mux
 }

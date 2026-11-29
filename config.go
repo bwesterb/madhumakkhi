@@ -13,12 +13,21 @@ import (
 //	ieee = "60:83:da:ff:fe:23:b4:6a"
 //	room = "office"
 //
+//	[boiler]
+//	incomfort = "10.0.20.10"
+//
 // Devices are named by their key and found by their IEEE address. Room
 // links devices: a sensor's temperature goes to the knobs in its room.
 type Config struct {
 	Devices map[string]*DeviceConfig `toml:"devices"`
+	Boiler  BoilerConfig             `toml:"boiler"`
 
 	byIEEE map[IEEE]*DeviceConfig
+}
+
+// BoilerConfig is the [boiler] section: how we make the boiler fire.
+type BoilerConfig struct {
+	InComfort string `toml:"incomfort"` // the LAN2RF gateway's address
 }
 
 // DeviceConfig is one [devices.NAME] section.

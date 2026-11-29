@@ -121,3 +121,10 @@ func (c *Client) SetRoom(ctx context.Context, name string, req RoomRequest) erro
 	var out struct{}
 	return c.do(ctx, http.MethodPost, "/rooms/"+url.PathEscape(name), req, &out)
 }
+
+// Boiler returns what the daemon knows about the boiler.
+func (c *Client) Boiler(ctx context.Context) (BoilerStatus, error) {
+	var b BoilerStatus
+	err := c.do(ctx, http.MethodGet, "/boiler", nil, &b)
+	return b, err
+}

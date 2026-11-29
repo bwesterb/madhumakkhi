@@ -1,0 +1,228 @@
+package madhumakkhi
+
+import (
+	"fmt"
+	"log"
+	"math"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/bwesterb/madhumakkhi/incomfort"
+)
+
+// The boiler fires only when the InComfort (Honeywell) thermostat in the
+// living room asks for heat. While a room asks for heat, we set that
+// thermostat's setpoint (through the LAN2RF gateway) above its own room
+// temperature, so it does; otherwise to boilerIdle, so it doesn't.
+//
+// A room asks for heat when its temperature is below its target (starting
+// boilerStart below, stopping boilerStop below) and a knob in it reports
+// heating, so that its valve is open.
+const (
+	boilerPoll  = time.Minute
+	boilerIdle  = 15               // °C: the thermostat's setpoint while no room asks for heat
+	boilerMax   = 28               // °C
+	boilerStart = 0.3              // °C below target
+	boilerStop  = 0.2              // °C below target
+	boilerFix   = 10 * time.Minute // between corrections of the same setpoint
+)
+
+// boilerGap is how far above its room temperature we set the thermostat:
+// the further, the hotter the water it asks for. It can depend on how
+// many rooms ask for heat. The thermostat rounds down to whole degrees, so
+// the gap is between gap and gap+1.
+func boilerGap(rooms int) float64 { return 1 }
+
+// BoilerStatus is the answer to GET /boiler.
+type BoilerStatus struct {
+	Gateway  string    `json:"gateway"`
+	Error    string    `json:"error,omitempty"` // the gateway's, if it doesn't answer
+	Seen     time.Time `json:"seen,omitzero"`   // last good reading
+	RoomTemp float64   `json:"room_temp"`       // the thermostat's
+	Setpoint float64   `json:"setpoint"`        // the thermostat's
+	Want     int       `json:"want"`            // what we set it to
+	FlowTemp float64   `json:"flow_temp"`
+	Pressure float64   `json:"pressure"`
+	Burning  bool      `json:"burning"`
+	Display  string    `json:"display"`
+	Demand   []string  `json:"demand,omitempty"` // rooms asking for heat
+}
+
+type boiler struct {
+	mu      sync.Mutex
+	host    string
+	heater  *incomfort.Heater
+	status  BoilerStatus
+	demand  map[string]bool
+	want    int
+	lastSet time.Time
+	setWant int // what we last sent
+	poke    chan struct{}
+}
+
+// boilerHost returns the gateway from the config; "" if none.
+func (ds *devices) boilerHost() string {
+	ds.mu.Lock()
+	defer ds.mu.Unlock()
+	if ds.cfg == nil {
+		return ""
+	}
+	return ds.cfg.Boiler.InComfort
+}
+
+// pokeBoiler asks the boiler loop to look at the rooms again.
+func (d *Daemon) pokeBoiler() {
+	select {
+	case d.boiler.poke <- struct{}{}:
+	default:
+	}
+}
+
+// runBoiler reads the gateway every minute and decides on heat after every
+// reading and when poked, while the stick is up.
+func (d *Daemon) runBoiler() {
+	t := time.NewTicker(boilerPoll)
+	defer t.Stop()
+	d.readGateway()
+	for {
+		d.decideHeat()
+		select {
+		case <-t.C:
+			d.readGateway()
+		case <-d.boiler.poke:
+		case <-d.conn.Done():
+			return
+		}
+	}
+}
+
+func (d *Daemon) readGateway() {
+	host := d.devices.boilerHost()
+	b := &d.boiler
+	b.mu.Lock()
+	if host != b.host {
+		b.host, b.heater = host, nil
+		b.status = BoilerStatus{Gateway: host}
+	}
+	h := b.heater
+	b.mu.Unlock()
+	if host == "" {
+		return
+	}
+	var err error
+	if h == nil {
+		var hs []incomfort.Heater
+		if hs, err = incomfort.NewGateway(host).Heaters(); err == nil {
+			if len(hs) == 0 {
+				err = fmt.Errorf("no heaters")
+			} else {
+				h = &hs[0]
+			}
+		}
+	} else {
+		c := *h // decideHeat reads b.heater meanwhile
+		err = c.Update()
+		h = &c
+	}
+	// Right after a reboot the gateway reports (near) zero for everything.
+	if err == nil && h.Pressure < 0.1 && h.RoomTemp < 1 {
+		err = fmt.Errorf("implausible reading (rebooting?)")
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err != nil {
+		msg := fmt.Sprintf("gateway %s: %v", host, err)
+		if msg != b.status.Error {
+			log.Printf("boiler: %s", msg)
+			b.status.Error = msg
+		}
+		return
+	}
+	if b.status.Error != "" {
+		log.Printf("boiler: gateway %s answers again", host)
+	}
+	b.heater = h
+	b.status = BoilerStatus{
+		Gateway: host, Seen: time.Now(),
+		RoomTemp: round2(h.RoomTemp), Setpoint: round2(h.Setpoint), Want: b.want,
+		FlowTemp: round2(h.HeaterTemp), Pressure: round2(h.Pressure),
+		Burning: h.IsBurning, Display: h.DisplayCode, Demand: b.status.Demand,
+	}
+}
+
+func round2(f float32) float64 { return math.Round(float64(f)*100) / 100 }
+
+// decideHeat works out which rooms ask for heat, and sets the thermostat
+// accordingly.
+func (d *Daemon) decideHeat() {
+	rooms := d.Rooms()
+	b := &d.boiler
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.demand == nil {
+		b.demand = make(map[string]bool)
+	}
+	var asking []string
+	for _, r := range rooms {
+		on := b.demand[r.Name]
+		switch {
+		case r.Off || r.Temperature == nil:
+			on = false
+		case on:
+			on = *r.Temperature < r.Target-boilerStop
+		default:
+			on = *r.Temperature < r.Target-boilerStart
+		}
+		b.demand[r.Name] = on
+		if on && r.Heating {
+			asking = append(asking, r.Name)
+		}
+	}
+	sort.Strings(asking)
+	if b.heater == nil || b.status.Error != "" {
+		return // without a good reading we can't do anything sensible
+	}
+	want := boilerIdle
+	if len(asking) > 0 {
+		want = int(math.Ceil(float64(b.heater.RoomTemp) + boilerGap(len(asking))))
+		if len(b.status.Demand) > 0 && b.want > want {
+			want = b.want // don't lower it while rooms still ask
+		}
+		want = min(max(want, boilerIdle), boilerMax)
+	}
+	if want != b.want || strings.Join(asking, ",") != strings.Join(b.status.Demand, ",") {
+		if len(asking) > 0 {
+			log.Printf("boiler: heat for %s (thermostat %d °C)", strings.Join(asking, ", "), want)
+		} else if len(b.status.Demand) > 0 || b.want == 0 {
+			log.Printf("boiler: no room asks for heat (thermostat %d °C)", want)
+		}
+	}
+	b.want, b.status.Want, b.status.Demand = want, want, asking
+	// The thermostat rounds down to whole degrees; its clock program may
+	// change it. Set it when ours changed, else correct it now and then.
+	have := int(math.Floor(float64(b.heater.Setpoint)))
+	if have == want || (want == b.setWant && time.Since(b.lastSet) < boilerFix) {
+		return
+	}
+	if want == b.setWant {
+		log.Printf("boiler: thermostat at %d °C instead of %d: correcting", have, want)
+	}
+	b.setWant, b.lastSet = want, time.Now()
+	h := b.heater
+	go func() {
+		if err := h.Set(float32(want)); err != nil {
+			log.Printf("boiler: setting the thermostat to %d °C: %v", want, err)
+		}
+	}()
+}
+
+// Boiler returns what we know about the boiler.
+func (d *Daemon) Boiler() BoilerStatus {
+	d.boiler.mu.Lock()
+	defer d.boiler.mu.Unlock()
+	s := d.boiler.status
+	s.Demand = append([]string(nil), s.Demand...)
+	return s
+}

@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bwesterb/madhumakkhi"
 )
 
 func listRooms(ctx context.Context, socket string) error {
-	l, err := madhumakkhi.NewClient(socket).Rooms(ctx)
+	c := madhumakkhi.NewClient(socket)
+	l, err := c.Rooms(ctx)
 	if err != nil {
 		return err
 	}
@@ -39,6 +41,28 @@ func listRooms(ctx context.Context, socket string) error {
 			num(r.Humidity, 0), sensor, {strings.Join(r.Knobs, " "), ""}})
 	}
 	p.printTable([]string{"ROOM", "°C", "TARGET °C", "STATE", "HUMIDITY %", "SENSOR", "KNOBS"}, rows)
+	b, err := c.Boiler(ctx)
+	if err != nil || b.Gateway == "" {
+		return err
+	}
+	fmt.Println()
+	if b.Seen.IsZero() {
+		fmt.Printf("boiler: %s\n", p.c(p.red, b.Error))
+		return nil
+	}
+	demand := "no room asks for heat"
+	if len(b.Demand) > 0 {
+		demand = "heat for " + strings.Join(b.Demand, ", ")
+	}
+	burner := "off"
+	if b.Burning {
+		burner = p.c(p.red+p.bold, "🔥 burning")
+	}
+	fmt.Printf("boiler: %s; thermostat %.1f °C at %.2f °C (we want %d); flow %.1f °C, %s, %.2f bar; %s\n",
+		demand, b.Setpoint, b.RoomTemp, b.Want, b.FlowTemp, burner, b.Pressure, madhumakkhi.Ago(b.Seen, time.Now()))
+	if b.Error != "" {
+		fmt.Println(p.c(p.red, b.Error))
+	}
 	return nil
 }
 

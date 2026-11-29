@@ -419,6 +419,7 @@ func (d *Daemon) SetRoom(name string, req RoomRequest) error {
 	d.rooms.saveLocked()
 	d.rooms.mu.Unlock()
 	go d.applyRooms()
+	d.pokeBoiler()
 	return nil
 }
 
