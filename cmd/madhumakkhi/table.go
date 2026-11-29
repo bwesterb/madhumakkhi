@@ -80,10 +80,10 @@ func devicesTables(p palette, l []madhumakkhi.DeviceStatus, now time.Time) {
 				valve = cell{o.Plain() + "/" + c.Plain(), ""}
 			}
 			// Using the room sensor, the knob's temperature is just a copy
-			// of it (in the sensor table).
+			// of it: shown pale.
 			temp := val(d, 0x0201, 0x0000)
-			if v, ok := d.Get(0xfc11, 0x600e); ok && v.N == 1 {
-				temp = cell{"-", p.gray}
+			if v, ok := d.Get(0xfc11, 0x600e); ok && v.N == 1 && temp.color == "" {
+				temp.color = p.dim + p.yellow
 			}
 			row := []cell{name, temp, val(d, 0x0201, 0x0012), val(d, 0x0201, 0x001c),
 				state, valve, val(d, 0xfc11, 0x600e), battery(p, d)}
