@@ -1,5 +1,7 @@
 github.com/BurntSushi/toml v1.6.0 h1:dRaEfpa2VI55EwlIW72hMRHdWouJeRF7TPYhI+AUQjk=
 github.com/BurntSushi/toml v1.6.0/go.mod h1:ukJfTF/6rtPPRCnwkur4qwRxa8vTRFBF0uk2lLoLwho=
+github.com/bwesterb/go-incomfort v1.1.1-0.20261128235620-12ee5edf6a99 h1:bObjBFILZY258ilY6bOFBwfmSEqNZZHs5t7PNH/MI6Y=
+github.com/bwesterb/go-incomfort v1.1.1-0.20261128235620-12ee5edf6a99/go.mod h1:iXBwT1l5P6BRRdZXlPMYGtxUOMsEiGRKCpqWu475hgg=
 go.bug.st/serial v1.8.0 h1:ZtnmN8aYXtPlTghwSvDWPHKBHL9TM6oFDa+KpSn4SQE=
 go.bug.st/serial v1.8.0/go.mod h1:d0MmS16Qt9b1m06yoYRNUXhRRTJV5Qg2S5EKqQtnayQ=
 golang.org/x/sys v0.50.0 h1:dkKZEFTEKaLr1sjhs0WiKqoi8Jj5nHbS3Njmx1UoMJs=

@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bwesterb/madhumakkhi/incomfort"
+	"github.com/bwesterb/go-incomfort"
 )
 
 // The boiler fires only when the InComfort (Honeywell) thermostat in the
