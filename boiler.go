@@ -17,15 +17,12 @@ import (
 // thermostat's setpoint (through the LAN2RF gateway) above its own room
 // temperature, so it does; otherwise to boilerIdle, so it doesn't.
 //
-// A room asks for heat when its temperature is below its target (starting
-// boilerStart below, stopping boilerStop below) and a knob in it reports
-// heating, so that its valve is open.
+// A room asks for heat while a knob in it reports heating (its valve is
+// open) and it is below its target.
 const (
 	boilerPoll  = 30 * time.Second
 	boilerIdle  = 15               // °C: the thermostat's setpoint while no room asks for heat
 	boilerMax   = 28               // °C
-	boilerStart = 0.3              // °C below target
-	boilerStop  = 0.2              // °C below target
 	boilerFix   = 10 * time.Minute // between corrections of the same setpoint
 	boilerLower = 0.2              // °C: lower the setpoint only this far past the step
 )
@@ -66,7 +63,6 @@ type boiler struct {
 	host    string
 	heater  *incomfort.Heater
 	status  BoilerStatus
-	demand  map[string]bool
 	want    int
 	lastSet time.Time
 	setWant int // what we last sent
@@ -202,22 +198,11 @@ func (d *Daemon) decideHeat() {
 	b := &d.boiler
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.demand == nil {
-		b.demand = make(map[string]bool)
-	}
 	var asking []string
 	for _, r := range rooms {
-		on := b.demand[r.Name]
-		switch {
-		case r.Off || r.Temperature == nil:
-			on = false
-		case on:
-			on = *r.Temperature < r.Target-boilerStop
-		default:
-			on = *r.Temperature < r.Target-boilerStart
-		}
-		b.demand[r.Name] = on
-		if on && r.Heating {
+		// The knob is the hysteresis: it opens 1 °C below its setpoint
+		// (its control precision) and closes at it.
+		if !r.Off && r.Heating && r.Temperature != nil && *r.Temperature < r.Target {
 			asking = append(asking, r.Name)
 		}
 	}

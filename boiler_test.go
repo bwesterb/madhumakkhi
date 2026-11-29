@@ -101,9 +101,9 @@ room = "guest"
 		}
 	}
 
-	// Office at 21.80 (above 22 - 0.3): no demand; the thermostat already
-	// is at 15.
-	office(2180)
+	// Office at 22.10, above its target 22: no demand even though its
+	// knob is (still) heating; the thermostat already is at 15.
+	office(2210)
 	heating(true)
 	step()
 	// 21.60, but its knob isn't heating: still nothing.
@@ -116,9 +116,9 @@ room = "guest"
 	if b := d.Boiler(); fmt.Sprint(b.Demand) != "[office]" || b.Want != 24 {
 		t.Fatalf("status %+v", b)
 	}
-	// 21.75: still below 22 - 0.2, so still heating; the thermostat hasn't
-	// taken it yet, but we don't resend within boilerFix.
-	office(2175)
+	// 21.95: still below 22 with the knob open, so still heating; the
+	// thermostat hasn't taken it yet, but we don't resend within boilerFix.
+	office(2195)
 	step(24)
 	// The living room warms: raised.
 	gw.mu.Lock()
@@ -140,8 +140,8 @@ room = "guest"
 	gw.room = 2270
 	gw.mu.Unlock()
 	step(24, 25, 24)
-	// 21.85: done, back to 15.
-	office(2185)
+	// 22.00: done, back to 15.
+	office(2200)
 	step(24, 25, 24, 15)
 	// The clock program puts it at 22: corrected after boilerFix.
 	gw.mu.Lock()
