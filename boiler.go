@@ -72,6 +72,16 @@ func (ds *devices) boilerHost() string {
 	return ds.cfg.Boiler.InComfort
 }
 
+// HomeKit returns the [homekit] section of the config.
+func (d *Daemon) HomeKit() HomeKitConfig {
+	d.devices.mu.Lock()
+	defer d.devices.mu.Unlock()
+	if d.devices.cfg == nil {
+		return HomeKitConfig{}
+	}
+	return d.devices.cfg.HomeKit
+}
+
 // pokeBoiler asks the boiler loop to look at the rooms again.
 func (d *Daemon) pokeBoiler() {
 	select {

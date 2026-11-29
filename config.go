@@ -3,6 +3,7 @@ package madhumakkhi
 import (
 	"fmt"
 	"regexp"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 )
@@ -16,11 +17,17 @@ import (
 //	[boiler]
 //	incomfort = "10.0.20.10"
 //
+//	[homekit]
+//	pin = "12344321"
+//	addr = "10.0.0.1:33140"
+//	ifaces = ["br-lan"]
+//
 // Devices are named by their key and found by their IEEE address. Room
 // links devices: a sensor's temperature goes to the knobs in its room.
 type Config struct {
 	Devices map[string]*DeviceConfig `toml:"devices"`
 	Boiler  BoilerConfig             `toml:"boiler"`
+	HomeKit HomeKitConfig            `toml:"homekit"`
 
 	byIEEE map[IEEE]*DeviceConfig
 }
@@ -58,6 +65,9 @@ func LoadConfig(path string) (*Config, error) {
 
 func (c *Config) index() error {
 	c.byIEEE = make(map[IEEE]*DeviceConfig)
+	if p := c.HomeKit.Pin; p != "" && (len(p) != 8 || strings.Trim(p, "0123456789") != "") {
+		return fmt.Errorf("homekit: pin %q: want eight digits", p)
+	}
 	for name, d := range c.Devices {
 		if !nameRE.MatchString(name) {
 			return fmt.Errorf("device %q: names are lowercase letters, digits and dashes, starting with a letter", name)

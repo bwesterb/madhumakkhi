@@ -90,6 +90,7 @@ func runDaemon(ctx context.Context, socket string, args []string) error {
 	verbose := fs.Bool("v", false, "log every frame")
 	network := fs.String("network", "", "network file: our network and devices; if set, the daemon checks that the stick runs that network, and starts it after a reset")
 	state := fs.String("state", "", "where to keep what devices last reported (default: state.json next to the network file)")
+	homekitDB := fs.String("homekit-db", "", "where HomeKit keeps its keys and pairings (default: homekit/ next to the state file)")
 	roomsFile := fs.String("rooms", "", "where to keep the rooms' targets (default: rooms.json next to the state file)")
 	config := fs.String("config", "", "config file with device names and rooms (TOML); reloaded on SIGHUP")
 	epoch := fs.String("time-epoch", "unix", `how to count time for devices reading the Time cluster: "zigbee" (seconds since 2000, the standard) or "unix" (since 1970, what Sonoff devices expect)`)
@@ -110,6 +111,9 @@ func runDaemon(ctx context.Context, socket string, args []string) error {
 	}
 	if *state == "" && *network != "" {
 		*state = filepath.Join(filepath.Dir(*network), "state.json")
+	}
+	if *homekitDB == "" && *state != "" {
+		*homekitDB = filepath.Join(filepath.Dir(*state), "homekit")
 	}
 	if *roomsFile == "" && *state != "" {
 		*roomsFile = filepath.Join(filepath.Dir(*state), "rooms.json")
@@ -146,6 +150,16 @@ func runDaemon(ctx context.Context, socket string, args []string) error {
 		case <-serveCtx.Done():
 		}
 	}()
+	if hk := d.HomeKit(); hk.Pin != "" {
+		if *homekitDB == "" {
+			return fmt.Errorf("homekit needs -homekit-db (or -state)")
+		}
+		go func() {
+			if err := d.ServeHomeKit(serveCtx, hk, *homekitDB); err != nil {
+				stopServing(fmt.Errorf("homekit: %w", err))
+			}
+		}()
+	}
 	log.Printf("listening on %s", socket)
 	if err := d.Serve(serveCtx, socket); err != nil {
 		return err
