@@ -120,25 +120,40 @@ room = "guest"
 	// taken it yet, but we don't resend within boilerFix.
 	office(2175)
 	step(24)
-	// The living room warms: we don't lower it while heating, and raise it.
+	// The living room warms: raised.
 	gw.mu.Lock()
 	gw.setpoint, gw.room = 2400, 2330
 	gw.mu.Unlock()
 	step(24, 25)
+	// The living room cools a bit to 23.10 (24.10 + gap): 25 stays.
+	gw.mu.Lock()
+	gw.setpoint, gw.room = 2500, 2310
+	gw.mu.Unlock()
+	step(24, 25)
+	// 22.95 is only just below the step: 25 stays. 22.70 is clearly below
+	// it: lowered to 24.
+	gw.mu.Lock()
+	gw.room = 2295
+	gw.mu.Unlock()
+	step(24, 25)
+	gw.mu.Lock()
+	gw.room = 2270
+	gw.mu.Unlock()
+	step(24, 25, 24)
 	// 21.85: done, back to 15.
 	office(2185)
-	step(24, 25, 15)
+	step(24, 25, 24, 15)
 	// The clock program puts it at 22: corrected after boilerFix.
 	gw.mu.Lock()
 	gw.setpoint = 2200
 	gw.mu.Unlock()
-	step(24, 25, 15)
+	step(24, 25, 24, 15)
 	d.boiler.mu.Lock()
 	d.boiler.lastSet = time.Now().Add(-time.Hour)
 	d.boiler.mu.Unlock()
-	step(24, 25, 15, 15)
+	step(24, 25, 24, 15, 15)
 	// A room that is off never asks for heat.
 	d.rooms.targets["office"].Off = true
 	office(1800)
-	step(24, 25, 15, 15)
+	step(24, 25, 24, 15, 15)
 }

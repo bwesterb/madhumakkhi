@@ -27,6 +27,7 @@ const (
 	boilerStart = 0.3              // °C below target
 	boilerStop  = 0.2              // °C below target
 	boilerFix   = 10 * time.Minute // between corrections of the same setpoint
+	boilerLower = 0.2              // °C: lower the setpoint only this far past the step
 )
 
 // boilerGap is how far above its room temperature we set the thermostat:
@@ -196,9 +197,12 @@ func (d *Daemon) decideHeat() {
 	}
 	want := boilerIdle
 	if len(asking) > 0 {
-		want = int(math.Ceil(float64(b.heater.RoomTemp) + boilerGap(len(asking))))
-		if len(b.status.Demand) > 0 && b.want > want {
-			want = b.want // don't lower it while rooms still ask
+		room := float64(b.heater.RoomTemp) + boilerGap(len(asking))
+		want = int(math.Ceil(room))
+		// While rooms ask, lower it only once clearly past the step, so it
+		// doesn't flip at every whole degree.
+		if len(b.status.Demand) > 0 && b.want > want && int(math.Ceil(room+boilerLower)) == b.want {
+			want = b.want
 		}
 		want = min(max(want, boilerIdle), boilerMax)
 	}
