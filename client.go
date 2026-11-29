@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 )
 
 // Client talks to a daemon over its Unix socket.
@@ -106,4 +107,17 @@ func (c *Client) Devices(ctx context.Context) ([]DeviceStatus, error) {
 	var l []DeviceStatus
 	err := c.do(ctx, http.MethodGet, "/devices", nil, &l)
 	return l, err
+}
+
+// Rooms returns the rooms with knobs.
+func (c *Client) Rooms(ctx context.Context) ([]Room, error) {
+	var l []Room
+	err := c.do(ctx, http.MethodGet, "/rooms", nil, &l)
+	return l, err
+}
+
+// SetRoom changes a room's target or mode.
+func (c *Client) SetRoom(ctx context.Context, name string, req RoomRequest) error {
+	var out struct{}
+	return c.do(ctx, http.MethodPost, "/rooms/"+url.PathEscape(name), req, &out)
 }

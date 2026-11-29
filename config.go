@@ -2,7 +2,6 @@ package madhumakkhi
 
 import (
 	"fmt"
-	"net/url"
 	"regexp"
 
 	"github.com/BurntSushi/toml"
@@ -14,23 +13,12 @@ import (
 //	ieee = "60:83:da:ff:fe:23:b4:6a"
 //	room = "office"
 //
-//	[setpoint]
-//	follow = "http://10.25.0.6:8081/target"
-//
 // Devices are named by their key and found by their IEEE address. Room
 // links devices: a sensor's temperature goes to the knobs in its room.
-// Setpoint.Follow is a URL serving a temperature as a plain number, which
-// all knobs get as their setpoint (see followSetpoint).
 type Config struct {
-	Devices  map[string]*DeviceConfig `toml:"devices"`
-	Setpoint SetpointConfig           `toml:"setpoint"`
+	Devices map[string]*DeviceConfig `toml:"devices"`
 
 	byIEEE map[IEEE]*DeviceConfig
-}
-
-// SetpointConfig is the [setpoint] section.
-type SetpointConfig struct {
-	Follow string `toml:"follow"`
 }
 
 // DeviceConfig is one [devices.NAME] section.
@@ -60,11 +48,6 @@ func LoadConfig(path string) (*Config, error) {
 }
 
 func (c *Config) index() error {
-	if f := c.Setpoint.Follow; f != "" {
-		if u, err := url.Parse(f); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return fmt.Errorf("setpoint: follow %q is not an http(s) URL", f)
-		}
-	}
 	c.byIEEE = make(map[IEEE]*DeviceConfig)
 	for name, d := range c.Devices {
 		if !nameRE.MatchString(name) {

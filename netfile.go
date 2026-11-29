@@ -166,16 +166,6 @@ func (ds *devices) deviceLocked(d *netDevice) Device {
 	return dev
 }
 
-// setpointURL is the setpoint to follow, from the config; "" if none.
-func (ds *devices) setpointURL() string {
-	ds.mu.Lock()
-	defer ds.mu.Unlock()
-	if ds.cfg == nil {
-		return ""
-	}
-	return ds.cfg.Setpoint.Follow
-}
-
 // list returns the devices, sorted by name, unnamed last.
 func (ds *devices) list() []Device {
 	ds.mu.Lock()

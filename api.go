@@ -44,6 +44,8 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc("POST /znp", d.handleZNP)
 	mux.HandleFunc("GET /events", d.handleEvents)
 	mux.HandleFunc("GET /devices", d.handleDevices)
+	mux.HandleFunc("GET /rooms", d.handleRooms)
+	mux.HandleFunc("POST /rooms/{name}", d.handleSetRoom)
 	return mux
 }
 
@@ -171,6 +173,23 @@ func (d *Daemon) handleEvents(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+func (d *Daemon) handleRooms(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, d.Rooms())
+}
+
+func (d *Daemon) handleSetRoom(w http.ResponseWriter, r *http.Request) {
+	var req RoomRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := d.SetRoom(r.PathValue("name"), req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{})
 }
 
 func (d *Daemon) handleDevices(w http.ResponseWriter, r *http.Request) {

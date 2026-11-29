@@ -30,10 +30,25 @@ func TestPassThrough(t *testing.T) {
 	}
 	// expect checks the next send: to the office knob, Sonoff cluster, a
 	// Write Attributes with the given records.
+	// next returns the next send, skipping room-target writes (cluster
+	// 0x0201), which are tested elsewhere.
+	next := func(wait time.Duration) []byte {
+		for {
+			select {
+			case s := <-z.sent:
+				if s[4] == 0x01 && s[5] == 0x02 {
+					continue
+				}
+				return s
+			case <-time.After(wait):
+				return nil
+			}
+		}
+	}
 	expect := func(records ...byte) {
 		t.Helper()
-		select {
-		case s := <-z.sent:
+		switch s := next(2 * time.Second); {
+		case s != nil:
 			if s[0] != 0x0f || s[1] != 0x45 || s[4] != 0x11 || s[5] != 0xfc {
 				t.Fatalf("sent to the wrong place: % x", s)
 			}
@@ -41,16 +56,14 @@ func TestPassThrough(t *testing.T) {
 			if zcl[0] != 0x10 || zcl[2] != 0x02 || !bytes.Equal(zcl[3:], records) {
 				t.Fatalf("ZCL % x, want records % x", zcl, records)
 			}
-		case <-time.After(2 * time.Second):
+		default:
 			t.Fatal("nothing sent")
 		}
 	}
 	none := func() {
 		t.Helper()
-		select {
-		case s := <-z.sent:
+		if s := next(200 * time.Millisecond); s != nil {
 			t.Fatalf("unexpected send % x", s)
-		case <-time.After(200 * time.Millisecond):
 		}
 	}
 

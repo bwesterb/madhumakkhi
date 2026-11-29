@@ -55,6 +55,8 @@ type Daemon struct {
 	// StatePath is where the daemon keeps what devices last reported, so
 	// it survives a restart: saved every five minutes and on Close.
 	StatePath string
+	// RoomsPath is where the rooms' targets and modes are kept.
+	RoomsPath string
 
 	conn    *znp.Conn
 	events  hub
@@ -65,7 +67,7 @@ type Daemon struct {
 	devices      devices
 	live         live
 	pt           passthrough
-	sp           setpointSync
+	rooms        rooms
 	netMu        sync.Mutex // one ensureNetwork at a time
 	stateChanges chan byte  // ZDO_STATE_CHANGE_IND states
 }
@@ -106,6 +108,13 @@ func (d *Daemon) open(ctx context.Context, port io.ReadWriteCloser) error {
 			log.Printf("device state: %v", err) // start empty
 		}
 	}
+	if d.RoomsPath != "" {
+		if err := d.rooms.load(d.RoomsPath); err != nil {
+			port.Close()
+			return err
+		}
+	}
+	d.initRooms()
 	d.conn = znp.NewConn(port, d.onFrame)
 	if _, err := d.conn.Request(ctx, znp.NewFrame(znp.SREQ, znp.SYS, 0x01, nil)); err != nil {
 		d.conn.Close()
@@ -132,7 +141,7 @@ func (d *Daemon) open(ctx context.Context, port io.ReadWriteCloser) error {
 		return err
 	}
 	go d.saveStatePeriodically()
-	go d.followSetpoint()
+	go d.keepRooms()
 	return nil
 }
 
@@ -147,6 +156,8 @@ func (d *Daemon) ReloadConfig() error {
 	}
 	d.devices.setConfig(c)
 	log.Printf("config reloaded: %d devices", len(c.Devices))
+	d.initRooms()
+	go d.applyRooms()
 	return nil
 }
 
@@ -179,7 +190,7 @@ func (d *Daemon) onFrame(dir znp.Direction, f znp.Frame) {
 		case m.ZCL != nil:
 			d.live.update(m.ZCL, e.Time)
 			d.passOn(m.ZCL)
-			d.watchSetpoint(m.ZCL)
+			d.watchKnob(m.ZCL)
 		case m.Delivery != nil:
 			d.delivered(m.Delivery.TransID, m.Delivery.Status)
 		case m.Joined != nil:

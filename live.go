@@ -50,6 +50,23 @@ func (d DeviceStatus) Get(cluster, id uint16) (Value, bool) {
 	return Value{}, false
 }
 
+// get returns the latest value of an attribute of a device (on any
+// endpoint).
+func (l *live) get(short, cluster, id uint16) (Value, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	h := l.byShort[short]
+	if h == nil {
+		return Value{}, false
+	}
+	for k, v := range h.values {
+		if k.cluster == cluster && k.id == id {
+			return v, true
+		}
+	}
+	return Value{}, false
+}
+
 // ClusterName returns the cluster's name, or its ID in hex.
 func ClusterName(c uint16) string { return clusterName(c) }
 
