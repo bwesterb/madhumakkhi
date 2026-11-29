@@ -112,6 +112,15 @@ room = "living"
 		t.Fatalf("rooms %+v", r)
 	}
 
+	// The kitchen knob restarts: its first report has the calibration and
+	// a setpoint of 15. Not a turned dial: it gets 22 back.
+	report(0xb77f, 0x10, 0x00, 0x28, 0x00, 0x12, 0x00, 0x29, 0xdc, 0x05)
+	if r := d.Rooms(); r[0].Target != 22 {
+		t.Fatalf("restart counted as a turn: %+v", r)
+	}
+	d.applyRooms()
+	expect([]byte{0x12, 0x00, 0x29, 0x98, 0x08}, 0xb77f)
+
 	// Off: only the mode.
 	off := true
 	d.SetRoom("living", RoomRequest{Off: &off})

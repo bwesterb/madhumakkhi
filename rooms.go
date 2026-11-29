@@ -29,6 +29,9 @@ const (
 	attrHeatSetpoint  = 0x0012 // int16, 0.01 °C
 	attrSystemMode    = 0x001c // enum8: 0 off, 4 heat
 	attrRunningState  = 0x0029 // bitmap16: bit 0 heating
+	// A knob reports its temperature calibration only when it starts up,
+	// along with everything else: its setpoint then isn't a turned dial.
+	attrCalibration   = 0x0010
 	modeOff, modeHeat = 0, 4
 
 	targetMin, targetMax = 500, 3000 // 0.01 °C
@@ -36,6 +39,9 @@ const (
 	// How often we check that every knob has its room's target.
 	roomsCheck = time.Minute
 )
+
+// Reports this soon after a knob started up don't count as turning it.
+const startGrace = time.Minute
 
 // Reports this soon after a write of ours may still show the old value:
 // they don't count as turning the knob by hand.
@@ -80,7 +86,8 @@ type rooms struct {
 	setpoint  map[uint16]int16 // what each knob has, as far as we know (by short)
 	mode      map[uint16]byte
 	lastWrite map[uint16]time.Time
-	failed    map[uint16]bool // logged a failed write; cleared by a success
+	started   map[uint16]time.Time // when a knob last started up
+	failed    map[uint16]bool      // logged a failed write; cleared by a success
 	pending   map[byte]knobWrite
 }
 
@@ -90,6 +97,7 @@ func (r *rooms) init() {
 		r.setpoint = make(map[uint16]int16)
 		r.mode = make(map[uint16]byte)
 		r.lastWrite = make(map[uint16]time.Time)
+		r.started = make(map[uint16]time.Time)
 		r.failed = make(map[uint16]bool)
 		r.pending = make(map[byte]knobWrite)
 	}
@@ -348,7 +356,13 @@ func (d *Daemon) watchKnob(z *ZCLMessage) {
 	d.rooms.mu.Lock()
 	d.rooms.init()
 	t := d.rooms.targets[k.Room]
-	quiet := time.Since(d.rooms.lastWrite[z.Peer]) > handGrace
+	for _, a := range attrs {
+		if a.ID == attrCalibration {
+			d.rooms.started[z.Peer] = time.Now()
+		}
+	}
+	quiet := time.Since(d.rooms.lastWrite[z.Peer]) > handGrace &&
+		time.Since(d.rooms.started[z.Peer]) > startGrace
 	for _, p := range d.rooms.pending {
 		if p.short == z.Peer {
 			quiet = false
