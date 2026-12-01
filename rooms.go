@@ -84,7 +84,7 @@ type Room struct {
 	Temperature *float64 `json:"temperature,omitempty"` // °C, from Sensor or else a knob
 	Humidity    *float64 `json:"humidity,omitempty"`    // %
 	Heating     bool     `json:"heating"`               // a knob reports heating
-	Boost       bool     `json:"boost,omitempty"`       // knobs at target + boost
+	Boost       float64  `json:"boost,omitempty"`       // °C the knobs get above target
 	Knobs       []string `json:"knobs"`
 	Sensor      string   `json:"sensor,omitempty"` // empty: the knob's own sensor
 }
@@ -491,7 +491,10 @@ func (d *Daemon) Rooms() []Room {
 		if !ok {
 			continue
 		}
-		r := Room{Name: name, Target: float64(t.Target) / 100, Off: t.Off, Boost: d.rooms.boosted[name]}
+		r := Room{Name: name, Target: float64(t.Target) / 100, Off: t.Off}
+		if d.rooms.boosted[name] {
+			r.Boost = float64(roomBoost) / 100
+		}
 		for _, k := range knobs {
 			r.Knobs = append(r.Knobs, k.label())
 			if v, ok := d.live.get(uint16(k.Short), clusterThermostat, attrRunningState); ok && v.N&1 != 0 {

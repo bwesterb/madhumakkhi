@@ -10,7 +10,7 @@ import (
 // palette holds the terminal escapes; all empty when not on a terminal
 // or with NO_COLOR set (https://no-color.org).
 type palette struct {
-	bold, dim, gray, red, green, yellow, cyan, magenta, reset string
+	bold, dim, gray, red, green, yellow, blue, cyan, magenta, reset string
 }
 
 func newPalette() palette {
@@ -20,7 +20,7 @@ func newPalette() palette {
 	}
 	return palette{
 		bold: "\033[1m", dim: "\033[2m", gray: "\033[90m", red: "\033[31m", green: "\033[32m",
-		yellow: "\033[33m", cyan: "\033[36m", magenta: "\033[35m", reset: "\033[0m",
+		yellow: "\033[33m", blue: "\033[34m", cyan: "\033[36m", magenta: "\033[35m", reset: "\033[0m",
 	}
 }
 

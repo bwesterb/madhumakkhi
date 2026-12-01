@@ -151,7 +151,7 @@ room = "living"
 	expect([]byte{0x12, 0x00, 0x29, 0x9e, 0x07}, 0x450f, 0xb77f)
 	report(0xb77f, 0x12, 0x00, 0x29, 0x9e, 0x07)
 	none()
-	if r := d.Rooms(); r[0].Target != 19 || !r[0].Boost {
+	if r := d.Rooms(); r[0].Target != 19 || r[0].Boost != 0.5 {
 		t.Fatalf("boosted room %+v", r)
 	}
 	// Boost over: 19 again.

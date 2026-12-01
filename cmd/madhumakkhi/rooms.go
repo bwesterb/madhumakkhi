@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +27,26 @@ func listRooms(ctx context.Context, socket string) error {
 			return cell{strconv.FormatFloat(*f, 'f', prec, 64), ""}
 		}
 		target := cell{strconv.FormatFloat(r.Target, 'f', 1, 64), ""}
+		if r.Boost != 0 {
+			target.text += " +" + strconv.FormatFloat(r.Boost, 'f', -1, 64)
+		}
+		// The temperature as offset from the target: blue below (the
+		// knob opens 0.2 below), green close, yellow above.
+		offset := cell{"-", p.gray}
+		if r.Temperature != nil {
+			d := math.Round((*r.Temperature-r.Target)*100) / 100
+			offset.text = fmt.Sprintf("%+.2f", d)
+			switch {
+			case r.Off:
+				offset.color = p.gray
+			case d < -0.2:
+				offset.color = p.blue
+			case d <= 0.2:
+				offset.color = p.green
+			default:
+				offset.color = p.yellow
+			}
+		}
 		state := cell{"idle", ""}
 		switch {
 		case r.Off:
@@ -33,17 +54,14 @@ func listRooms(ctx context.Context, socket string) error {
 		case r.Heating:
 			state = cell{"🔥 heating", p.red + p.bold}
 		}
-		if r.Boost {
-			state.text += " +boost"
-		}
 		sensor := cell{r.Sensor, ""}
 		if r.Sensor == "" {
 			sensor = cell{"knob", p.gray}
 		}
-		rows = append(rows, []cell{{r.Name, p.bold + p.cyan}, num(r.Temperature, 2), target, state,
+		rows = append(rows, []cell{{r.Name, p.bold + p.cyan}, target, offset, state,
 			num(r.Humidity, 0), sensor, {strings.Join(r.Knobs, " "), ""}})
 	}
-	p.printTable([]string{"ROOM", "°C", "TARGET °C", "STATE", "HUMIDITY %", "SENSOR", "KNOBS"}, rows)
+	p.printTable([]string{"ROOM", "TARGET °C", "±°C", "STATE", "HUMIDITY %", "SENSOR", "KNOBS"}, rows)
 	b, err := c.Boiler(ctx)
 	if err != nil || b.Gateway == "" {
 		return err
