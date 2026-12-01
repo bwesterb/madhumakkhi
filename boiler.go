@@ -210,7 +210,7 @@ func (d *Daemon) decideHeat() {
 	if len(asking) > 0 {
 		for _, r := range rooms {
 			if !r.Off && r.Temperature != nil && !slices.Contains(asking, r.Name) &&
-				*r.Temperature < r.Target+float64(roomBoostUntil)/100 {
+				*r.Temperature < r.Target+float64(roomBoost)/100 {
 				boost = append(boost, r.Name)
 			}
 		}

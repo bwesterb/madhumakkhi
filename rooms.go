@@ -41,9 +41,10 @@ const (
 )
 
 // While the boiler heats for some rooms, the others that are below their
-// target + roomBoostUntil get target + roomBoost on their knobs, so that
-// they take heat from the running water too (longer burns, fewer starts).
-const roomBoost, roomBoostUntil = 50, 30 // 0.01 °C
+// target + roomBoost get that on their knobs, so that they take heat from
+// the running water too (longer burns, fewer starts). The knob opens below
+// it minus its control precision and closes at it, when the boost ends.
+const roomBoost = 50 // 0.01 °C
 
 // knobSetpoint is what a room's knobs should have.
 func (r *rooms) knobSetpoint(room string, t *roomTarget) int16 {

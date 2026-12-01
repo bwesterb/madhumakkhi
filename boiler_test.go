@@ -74,7 +74,7 @@ room = "guest"
 	d.devices.setConfig(cfg)
 	d.rooms.init()
 	d.rooms.targets["office"] = &roomTarget{Target: 2200}
-	d.rooms.targets["guest"] = &roomTarget{Target: 2290} // at 23.00: within the boost range
+	d.rooms.targets["guest"] = &roomTarget{Target: 2270} // at 23.00: within the boost range (22.70 + 0.5)
 
 	report := func(short, cluster, id uint16, typ byte, n int64) {
 		d.live.update(&ZCLMessage{Peer: short, Endpoint: 1, Cluster: cluster,
@@ -116,8 +116,8 @@ room = "guest"
 	if b := d.Boiler(); fmt.Sprint(b.Demand) != "[office]" || b.Want != 24 {
 		t.Fatalf("status %+v", b)
 	}
-	// Guest, at 23.00 with target 22.90, takes heat too: its knobs get 23.40.
-	if !d.rooms.boosted["guest"] || d.rooms.knobSetpoint("guest", d.rooms.targets["guest"]) != 2340 {
+	// Guest, at 23.00 with target 22.70, takes heat too: its knobs get 23.20.
+	if !d.rooms.boosted["guest"] || d.rooms.knobSetpoint("guest", d.rooms.targets["guest"]) != 2320 {
 		t.Fatalf("guest not boosted: %v", d.rooms.boosted)
 	}
 	// 21.95: still below 22 with the knob open, so still heating; the
