@@ -76,3 +76,11 @@ func TestMuninBoiler(t *testing.T) {
 		t.Errorf("config\n%s", b.String())
 	}
 }
+
+func TestWidth(t *testing.T) {
+	for s, w := range map[string]int{"idle": 4, "🔥 heating": 10, "°C": 2, "🔥 heating +boost": 17} {
+		if got := width(s); got != w {
+			t.Errorf("width(%q) = %d, want %d", s, got, w)
+		}
+	}
+}

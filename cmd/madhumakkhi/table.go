@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/bwesterb/madhumakkhi"
 )
@@ -14,16 +13,31 @@ type cell struct {
 	text, color string
 }
 
+// width is how many terminal columns s takes: emoji take two.
+func width(s string) int {
+	n := 0
+	for _, r := range s {
+		switch {
+		case r >= 0x1f300 && r <= 0x1faff, r >= 0x2600 && r <= 0x27bf:
+			n += 2
+		case r == 0xfe0f: // emoji presentation selector: no width of its own
+		default:
+			n++
+		}
+	}
+	return n
+}
+
 // printTable prints rows under a header, columns aligned on the visible
 // text (colours don't count).
 func (p palette) printTable(header []string, rows [][]cell) {
 	widths := make([]int, len(header))
 	for i, h := range header {
-		widths[i] = utf8.RuneCountInString(h)
+		widths[i] = width(h)
 	}
 	for _, r := range rows {
 		for i, c := range r {
-			widths[i] = max(widths[i], utf8.RuneCountInString(c.text))
+			widths[i] = max(widths[i], width(c.text))
 		}
 	}
 	line := func(cells []cell) {
@@ -32,7 +46,7 @@ func (p palette) printTable(header []string, rows [][]cell) {
 			if i > 0 {
 				b.WriteString("  ")
 			}
-			pad := strings.Repeat(" ", widths[i]-utf8.RuneCountInString(c.text))
+			pad := strings.Repeat(" ", widths[i]-width(c.text))
 			b.WriteString(p.c(c.color, c.text) + pad)
 		}
 		fmt.Println(strings.TrimRight(b.String(), " "))
