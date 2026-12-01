@@ -33,6 +33,9 @@ func listRooms(ctx context.Context, socket string) error {
 		case r.Heating:
 			state = cell{"🔥 heating", p.red + p.bold}
 		}
+		if r.Boost {
+			state.text += " +boost"
+		}
 		sensor := cell{r.Sensor, ""}
 		if r.Sensor == "" {
 			sensor = cell{"knob", p.gray}

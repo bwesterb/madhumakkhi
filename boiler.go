@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -194,19 +195,38 @@ func round2(f float32) float64 { return math.Round(float64(f)*100) / 100 }
 // decideHeat works out which rooms ask for heat, and sets the thermostat
 // accordingly.
 func (d *Daemon) decideHeat() {
+	if d.devices.boilerHost() == "" {
+		return // we don't drive a boiler
+	}
 	rooms := d.Rooms()
-	b := &d.boiler
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	var asking []string
+	var asking, boost []string
 	for _, r := range rooms {
-		// The knob is the hysteresis: it opens 1 °C below its setpoint
+		// The knob is the hysteresis: it opens just below its setpoint
 		// (its control precision) and closes at it.
 		if !r.Off && r.Heating && r.Temperature != nil && *r.Temperature < r.Target {
 			asking = append(asking, r.Name)
 		}
 	}
+	if len(asking) > 0 {
+		for _, r := range rooms {
+			if !r.Off && r.Temperature != nil && !slices.Contains(asking, r.Name) &&
+				*r.Temperature < r.Target+float64(roomBoostUntil)/100 {
+				boost = append(boost, r.Name)
+			}
+		}
+	}
 	sort.Strings(asking)
+	if d.rooms.setBoost(boost) {
+		if len(boost) > 0 {
+			log.Printf("boiler: boost for %s", strings.Join(boost, ", "))
+		} else {
+			log.Printf("boiler: boost over")
+		}
+		go d.applyRooms()
+	}
+	b := &d.boiler
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.heater == nil || b.status.Error != "" {
 		return // without a good reading we can't do anything sensible
 	}

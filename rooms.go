@@ -40,6 +40,35 @@ const (
 	roomsCheck = time.Minute
 )
 
+// While the boiler heats for some rooms, the others that are below their
+// target + roomBoostUntil get target + roomBoost on their knobs, so that
+// they take heat from the running water too (longer burns, fewer starts).
+const roomBoost, roomBoostUntil = 50, 30 // 0.01 °C
+
+// knobSetpoint is what a room's knobs should have.
+func (r *rooms) knobSetpoint(room string, t *roomTarget) int16 {
+	if r.boosted[room] {
+		return t.Target + roomBoost
+	}
+	return t.Target
+}
+
+// setBoost sets the rooms to boost; it reports whether that changed.
+func (r *rooms) setBoost(rooms []string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.init()
+	want := make(map[string]bool)
+	for _, room := range rooms {
+		want[room] = true
+	}
+	if fmt.Sprint(want) == fmt.Sprint(r.boosted) {
+		return false
+	}
+	r.boosted = want
+	return true
+}
+
 // Reports this soon after a knob started up don't count as turning it.
 const startGrace = time.Minute
 
@@ -55,6 +84,7 @@ type Room struct {
 	Temperature *float64 `json:"temperature,omitempty"` // °C, from Sensor or else a knob
 	Humidity    *float64 `json:"humidity,omitempty"`    // %
 	Heating     bool     `json:"heating"`               // a knob reports heating
+	Boost       bool     `json:"boost,omitempty"`       // knobs at target + boost
 	Knobs       []string `json:"knobs"`
 	Sensor      string   `json:"sensor,omitempty"` // empty: the knob's own sensor
 }
@@ -87,6 +117,7 @@ type rooms struct {
 	mode      map[uint16]byte
 	lastWrite map[uint16]time.Time
 	started   map[uint16]time.Time // when a knob last started up
+	boosted   map[string]bool      // rooms whose knobs get target + roomBoost
 	failed    map[uint16]bool      // logged a failed write; cleared by a success
 	pending   map[byte]knobWrite
 }
@@ -98,6 +129,7 @@ func (r *rooms) init() {
 		r.mode = make(map[uint16]byte)
 		r.lastWrite = make(map[uint16]time.Time)
 		r.started = make(map[uint16]time.Time)
+		r.boosted = make(map[string]bool)
 		r.failed = make(map[uint16]bool)
 		r.pending = make(map[byte]knobWrite)
 	}
@@ -208,6 +240,9 @@ func (d *Daemon) keepRooms() {
 // applyRooms writes their room's target and mode to the knobs that don't
 // have them (as far as we know).
 func (d *Daemon) applyRooms() {
+	if d.conn == nil {
+		return // not talking to a stick (tests)
+	}
 	d.rooms.mu.Lock()
 	defer d.rooms.mu.Unlock()
 	d.rooms.init()
@@ -234,9 +269,9 @@ func (d *Daemon) applyRooms() {
 				w.mode = &wantMode
 			}
 			if !t.Off {
-				if s, ok := d.rooms.setpoint[short]; !ok || s != t.Target {
-					target := t.Target
-					w.setpoint = &target
+				want := d.rooms.knobSetpoint(room, t)
+				if s, ok := d.rooms.setpoint[short]; !ok || s != want {
+					w.setpoint = &want
 				}
 			}
 			if w.mode == nil && w.setpoint == nil {
@@ -374,7 +409,7 @@ func (d *Daemon) watchKnob(z *ZCLMessage) {
 			v := int16(a.Int())
 			prev, known := d.rooms.setpoint[z.Peer]
 			d.rooms.setpoint[z.Peer] = v
-			if t != nil && quiet && known && v != prev && v != t.Target {
+			if t != nil && quiet && known && v != prev && v != d.rooms.knobSetpoint(k.Room, t) {
 				log.Printf("rooms: %s target %s °C (turned on %s)", k.Room, degrees(v), k.label())
 				t.Target = v
 				changed = true
@@ -456,7 +491,7 @@ func (d *Daemon) Rooms() []Room {
 		if !ok {
 			continue
 		}
-		r := Room{Name: name, Target: float64(t.Target) / 100, Off: t.Off}
+		r := Room{Name: name, Target: float64(t.Target) / 100, Off: t.Off, Boost: d.rooms.boosted[name]}
 		for _, k := range knobs {
 			r.Knobs = append(r.Knobs, k.label())
 			if v, ok := d.live.get(uint16(k.Short), clusterThermostat, attrRunningState); ok && v.N&1 != 0 {

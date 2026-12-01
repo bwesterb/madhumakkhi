@@ -74,7 +74,7 @@ room = "guest"
 	d.devices.setConfig(cfg)
 	d.rooms.init()
 	d.rooms.targets["office"] = &roomTarget{Target: 2200}
-	d.rooms.targets["guest"] = &roomTarget{Target: 1500}
+	d.rooms.targets["guest"] = &roomTarget{Target: 2290} // at 23.00: within the boost range
 
 	report := func(short, cluster, id uint16, typ byte, n int64) {
 		d.live.update(&ZCLMessage{Peer: short, Endpoint: 1, Cluster: cluster,
@@ -116,6 +116,10 @@ room = "guest"
 	if b := d.Boiler(); fmt.Sprint(b.Demand) != "[office]" || b.Want != 24 {
 		t.Fatalf("status %+v", b)
 	}
+	// Guest, at 23.00 with target 22.90, takes heat too: its knobs get 23.40.
+	if !d.rooms.boosted["guest"] || d.rooms.knobSetpoint("guest", d.rooms.targets["guest"]) != 2340 {
+		t.Fatalf("guest not boosted: %v", d.rooms.boosted)
+	}
 	// 21.95: still below 22 with the knob open, so still heating; the
 	// thermostat hasn't taken it yet, but we don't resend within boilerFix.
 	office(2195)
@@ -140,9 +144,12 @@ room = "guest"
 	gw.room = 2270
 	gw.mu.Unlock()
 	step(24, 25, 24)
-	// 22.00: done, back to 15.
+	// 22.00: done, back to 15, and the boost is over.
 	office(2200)
 	step(24, 25, 24, 15)
+	if len(d.rooms.boosted) != 0 {
+		t.Fatalf("still boosted: %v", d.rooms.boosted)
+	}
 	// The clock program puts it at 22: corrected after boilerFix.
 	gw.mu.Lock()
 	gw.setpoint = 2200

@@ -144,6 +144,21 @@ room = "living"
 	d.applyRooms()
 	none()
 
+	// Boosted (normally by the boiler loop, which isn't configured here):
+	// both knobs get 19.5; their reports of it aren't a turned dial.
+	d.rooms.setBoost([]string{"living"})
+	d.applyRooms()
+	expect([]byte{0x12, 0x00, 0x29, 0x9e, 0x07}, 0x450f, 0xb77f)
+	report(0xb77f, 0x12, 0x00, 0x29, 0x9e, 0x07)
+	none()
+	if r := d.Rooms(); r[0].Target != 19 || !r[0].Boost {
+		t.Fatalf("boosted room %+v", r)
+	}
+	// Boost over: 19 again.
+	d.rooms.setBoost(nil)
+	d.applyRooms()
+	expect([]byte{0x12, 0x00, 0x29, 0x6c, 0x07}, 0x450f, 0xb77f)
+
 	// Unknown rooms and silly targets are refused.
 	if d.SetRoom("attic", RoomRequest{Target: &f}) == nil {
 		t.Error("unknown room accepted")
