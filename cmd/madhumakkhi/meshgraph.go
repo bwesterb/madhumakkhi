@@ -10,6 +10,7 @@ import (
 	"image/png"
 	"io"
 	"math"
+	"math/rand/v2"
 	"sort"
 
 	"golang.org/x/image/font"
@@ -20,11 +21,10 @@ import (
 	"golang.org/x/image/vector"
 )
 
-// drawMesh draws the mesh: the stick in the middle, the routers on a ring
-// around it, the end devices on an outer ring next to their parent. A link
-// is coloured and as thick as its link quality (the weaker of the two
-// sides, where both report it), and labelled with it. Parent–child links
-// are solid; links between routers are faint.
+// drawMesh draws the mesh. A link is as long as it is weak, and coloured
+// and as thick as its link quality (the weaker of the two sides, where
+// both report it), and labelled with it. Parent–child links are solid;
+// links between routers are faint.
 
 const (
 	meshW, meshH = 1600, 1200
@@ -177,6 +177,15 @@ func drawMesh(nodes []*meshNode, name func(uint16) string) ([]byte, error) {
 		pos[s] = [2]float64{cx + 0.36*meshW*math.Cos(a), cy + 0.38*meshH*math.Sin(a)}
 	}
 
+	// From that start, lay out by link quality: a link's drawn length
+	// stands for how weak it is.
+	stressLayout(pos, links)
+	for s, p := range pos {
+		if s != 0 {
+			angle[s] = math.Atan2(p[1]-pos[0][1], p[0]-pos[0][0])
+		}
+	}
+
 	img := image.NewRGBA(image.Rect(0, 0, meshW, meshH))
 	draw.Draw(img, img.Bounds(), image.NewUniform(meshBG), image.Point{}, draw.Src)
 	regular, err := face(goregular.TTF, 19)
@@ -277,7 +286,7 @@ func drawMesh(nodes []*meshNode, name func(uint16) string) ([]byte, error) {
 
 	// Legend.
 	text(img, bold, 20, 34, "Zigbee mesh", meshText)
-	text(img, regular, 20, 60, "link quality (LQI, 0–255): colour and thickness; faint lines: routers that hear each other", meshDim)
+	text(img, regular, 20, 60, "link quality (LQI, 0–255): the stronger, the shorter, thicker and greener; faint lines: routers that hear each other", meshDim)
 	lx := 20.0
 	for _, q := range []byte{10, 40, 70, 100, 150, 220} {
 		line(img, [2]float64{lx, 86}, [2]float64{lx + 40, 86}, 2+5*float64(q)/255, lqiColour(q, 255))
@@ -374,4 +383,185 @@ func kittyImage(w io.Writer, png []byte) error {
 	}
 	_, err := fmt.Fprintln(w)
 	return err
+}
+
+// linkLength is how long a link should be drawn: the weaker, the longer.
+func linkLength(lqi byte) float64 { return 130 + 2.5*float64(255-lqi) }
+
+// stressLayout moves the nodes so that the distance between every two is
+// close to their distance through the links (the sum of linkLength along
+// the shortest path), by stochastic gradient descent on the stress
+// (Zheng, Pawar and Goodman, "Graph drawing by stochastic gradient
+// descent", 2018). Then it fits the drawing into the image.
+func stressLayout(pos map[uint16][2]float64, links map[[2]uint16]*meshLink) {
+	var ids []uint16
+	for s := range pos {
+		ids = append(ids, s)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	idx := map[uint16]int{}
+	for i, s := range ids {
+		idx[s] = i
+	}
+	n := len(ids)
+	if n < 2 {
+		return
+	}
+	inf := math.Inf(1)
+	d := make([][]float64, n)
+	for i := range d {
+		d[i] = make([]float64, n)
+		for j := range d[i] {
+			if i != j {
+				d[i][j] = inf
+			}
+		}
+	}
+	for _, l := range links {
+		i, ok1 := idx[l.a]
+		j, ok2 := idx[l.b]
+		if !ok1 || !ok2 {
+			continue
+		}
+		lqi := l.lqi[0]
+		for _, q := range l.lqi {
+			lqi = min(lqi, q)
+		}
+		d[i][j] = math.Min(d[i][j], linkLength(lqi))
+		d[j][i] = d[i][j]
+	}
+	for k := 0; k < n; k++ { // Floyd–Warshall
+		for i := 0; i < n; i++ {
+			for j := 0; j < n; j++ {
+				if d[i][k]+d[k][j] < d[i][j] {
+					d[i][j] = d[i][k] + d[k][j]
+				}
+			}
+		}
+	}
+	far := 0.0
+	for i := range d {
+		for j := range d[i] {
+			if !math.IsInf(d[i][j], 1) {
+				far = math.Max(far, d[i][j])
+			}
+		}
+	}
+	for i := range d { // unconnected: keep them apart
+		for j := range d[i] {
+			if math.IsInf(d[i][j], 1) {
+				d[i][j] = far * 1.2
+			}
+		}
+	}
+
+	x := make([][2]float64, n)
+	for i, s := range ids {
+		x[i] = pos[s]
+	}
+	type pair struct{ i, j int }
+	var pairs []pair
+	wmin, wmax := inf, 0.0
+	for i := 0; i < n; i++ {
+		for j := i + 1; j < n; j++ {
+			pairs = append(pairs, pair{i, j})
+			w := 1 / (d[i][j] * d[i][j])
+			wmin, wmax = math.Min(wmin, w), math.Max(wmax, w)
+		}
+	}
+	rng := rand.New(rand.NewPCG(1, 2))
+	const epochs = 300
+	etaMax, etaMin := 1/wmin, 0.01/wmax
+	lambda := math.Log(etaMax/etaMin) / (epochs - 1)
+	for t := 0; t < epochs; t++ {
+		eta := etaMax * math.Exp(-lambda*float64(t))
+		rng.Shuffle(len(pairs), func(a, b int) { pairs[a], pairs[b] = pairs[b], pairs[a] })
+		for _, p := range pairs {
+			dij := d[p.i][p.j]
+			mu := math.Min(eta/(dij*dij), 1)
+			dx, dy := x[p.i][0]-x[p.j][0], x[p.i][1]-x[p.j][1]
+			dist := math.Max(math.Hypot(dx, dy), 1e-6)
+			r := mu * (dist - dij) / 2 / dist
+			x[p.i][0] -= r * dx
+			x[p.i][1] -= r * dy
+			x[p.j][0] += r * dx
+			x[p.j][1] += r * dy
+		}
+	}
+
+	// Devices with a single link (end devices) only have their length
+	// fixed: spread those on the same parent apart by angle, so that their
+	// links don't lie on top of each other.
+	deg := make([]int, n)
+	nbr := make([]int, n)
+	for _, l := range links {
+		i, ok1 := idx[l.a]
+		j, ok2 := idx[l.b]
+		if ok1 && ok2 {
+			deg[i]++
+			deg[j]++
+			nbr[i], nbr[j] = j, i
+		}
+	}
+	leaves := map[int][]int{}
+	for i := range ids {
+		if deg[i] == 1 {
+			leaves[nbr[i]] = append(leaves[nbr[i]], i)
+		}
+	}
+	for p, ls := range leaves {
+		if len(ls) < 2 {
+			continue
+		}
+		gap := math.Min(0.4, 2*math.Pi/float64(len(ls)+1)) // radians
+		ang := func(i int) float64 { return math.Atan2(x[i][1]-x[p][1], x[i][0]-x[p][0]) }
+		a := make([]float64, len(ls))
+		for k, i := range ls {
+			a[k] = ang(i)
+		}
+		for it := 0; it < 200; it++ {
+			moved := false
+			for u := range a {
+				for v := range a {
+					if u == v {
+						continue
+					}
+					diff := math.Remainder(a[u]-a[v], 2*math.Pi)
+					if math.Abs(diff) < gap {
+						push := (gap - math.Abs(diff)) / 2 * 0.5
+						if diff < 0 {
+							push = -push
+						} else if diff == 0 {
+							push = 0.01 * float64(u-v)
+						}
+						a[u] += push
+						a[v] -= push
+						moved = true
+					}
+				}
+			}
+			if !moved {
+				break
+			}
+		}
+		for k, i := range ls {
+			r := math.Hypot(x[i][0]-x[p][0], x[i][1]-x[p][1])
+			x[i] = [2]float64{x[p][0] + r*math.Cos(a[k]), x[p][1] + r*math.Sin(a[k])}
+		}
+	}
+
+	// Fit, keeping the aspect ratio: room for the legend at the top and
+	// bottom and for names at the sides.
+	minX, minY, maxX, maxY := inf, inf, -inf, -inf
+	for _, p := range x {
+		minX, maxX = math.Min(minX, p[0]), math.Max(maxX, p[0])
+		minY, maxY = math.Min(minY, p[1]), math.Max(maxY, p[1])
+	}
+	left, top, right, bottom := 170.0, 140.0, meshW-170.0, meshH-80.0
+	scale := math.Min((right-left)/math.Max(maxX-minX, 1), (bottom-top)/math.Max(maxY-minY, 1))
+	ox := left + ((right-left)-(maxX-minX)*scale)/2
+	oy := top + ((bottom-top)-(maxY-minY)*scale)/2
+	for i, s := range ids {
+		pos[s] = [2]float64{ox + (x[i][0]-minX)*scale, oy + (x[i][1]-minY)*scale}
+	}
 }
