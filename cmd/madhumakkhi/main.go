@@ -40,7 +40,8 @@ commands:
   rooms                        the rooms: temperature, target, heating
   set ROOM °C|off|on           set a room's target, or turn it off or on
   switches                     the switches: state, power, energy
-  mesh                         neighbour and routing tables of the stick and every router
+  mesh [-graph] [-png file]    neighbour and routing tables of the stick and every
+                               router; -graph draws them inline (kitty protocol)
   on|off SWITCH                switch a switch on or off
   munin [config]               munin multigraph plugin output
 
@@ -82,7 +83,7 @@ func main() {
 	case "switches":
 		err = listSwitches(ctx, *socket)
 	case "mesh":
-		err = mesh(ctx, *socket)
+		err = mesh(ctx, *socket, args)
 	case "on", "off":
 		if len(args) != 1 {
 			usage()

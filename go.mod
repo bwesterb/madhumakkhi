@@ -13,7 +13,7 @@ require (
 	golang.org/x/crypto v0.58.0 // indirect
 	golang.org/x/net v0.62.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
-	golang.org/x/text v0.43.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	gopkg.in/Regis24GmbH/go-diacritics.v2 v2.0.3 // indirect
 )
 
@@ -22,4 +22,5 @@ require (
 	github.com/brutella/hap v0.0.35
 	github.com/bwesterb/go-incomfort v1.1.1-0.20261128235620-12ee5edf6a99
 	go.bug.st/serial v1.8.0
+	golang.org/x/image v0.48.0
 )

@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"flag"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -177,7 +179,58 @@ var (
 	routeStat = []string{"active", "discovering", "discovery failed", "inactive", "validating", "?", "?", "?"}
 )
 
-func mesh(ctx context.Context, socket string) error {
+// meshNode is the stick or a router, with its tables.
+type meshNode struct {
+	short      uint16
+	neighbours []neighbour
+	routes     []route
+	nErr, rErr error
+}
+
+// collectMesh reads the tables of the stick and every router, in the order
+// found.
+func collectMesh(ctx context.Context, c *madhumakkhi.Client) ([]*meshNode, error) {
+	subCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	st, err := c.Subscribe(subCtx)
+	if err != nil {
+		return nil, err
+	}
+	defer st.Close()
+	m := &mesher{c: c, waiting: make(map[string]chan []byte)}
+	go m.listen(st)
+
+	var out []*meshNode
+	queue, seen := []uint16{0}, map[uint16]bool{0: true}
+	for len(queue) > 0 {
+		n := &meshNode{short: queue[0]}
+		queue = queue[1:]
+		out = append(out, n)
+		raw, err := m.table(ctx, cmdLqiReq, cmdLqiRsp, n.short, 22)
+		n.nErr = err
+		for _, e := range raw {
+			nb := parseNeighbour(e)
+			n.neighbours = append(n.neighbours, nb)
+			if (nb.devType == 1 || nb.devType == 0) && !seen[nb.short] {
+				seen[nb.short] = true
+				queue = append(queue, nb.short)
+			}
+		}
+		raw, err = m.table(ctx, cmdRtgReq, cmdRtgRsp, n.short, 5)
+		n.rErr = err
+		for _, e := range raw {
+			n.routes = append(n.routes, parseRoute(e))
+		}
+	}
+	return out, nil
+}
+
+func mesh(ctx context.Context, socket string, args []string) error {
+	fs := flag.NewFlagSet("mesh", flag.ExitOnError)
+	graph := fs.Bool("graph", false, "draw the mesh as an image, inline (kitty graphics protocol: kitty, Ghostty, WezTerm)")
+	pngFile := fs.String("png", "", "draw the mesh into this PNG file")
+	fs.Parse(args)
+
 	c := madhumakkhi.NewClient(socket)
 	devs, err := c.Devices(ctx)
 	if err != nil {
@@ -195,33 +248,32 @@ func mesh(ctx context.Context, socket string) error {
 		}
 		return fmt.Sprintf("0x%04x", s)
 	}
-
-	subCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	st, err := c.Subscribe(subCtx)
+	nodes, err := collectMesh(ctx, c)
 	if err != nil {
 		return err
 	}
-	defer st.Close()
-	m := &mesher{c: c, waiting: make(map[string]chan []byte)}
-	go m.listen(st)
+	if *graph || *pngFile != "" {
+		img, err := drawMesh(nodes, name)
+		if err != nil {
+			return err
+		}
+		if *pngFile != "" {
+			return os.WriteFile(*pngFile, img, 0o644)
+		}
+		return kittyImage(os.Stdout, img)
+	}
 
 	p := newPalette()
-	queue, seen := []uint16{0}, map[uint16]bool{0: true}
-	for len(queue) > 0 {
-		short := queue[0]
-		queue = queue[1:]
-		title := name(short)
-		if short != 0 {
-			title += " " + p.c(p.gray, fmt.Sprintf("0x%04x", short))
+	for i, n := range nodes {
+		if i > 0 {
+			fmt.Println()
+		}
+		title := name(n.short)
+		if n.short != 0 {
+			title += " " + p.c(p.gray, fmt.Sprintf("0x%04x", n.short))
 		}
 		fmt.Println(p.c(p.bold+p.cyan, title))
-
-		raw, err := m.table(ctx, cmdLqiReq, cmdLqiRsp, short, 22)
-		var ns []neighbour
-		for _, e := range raw {
-			ns = append(ns, parseNeighbour(e))
-		}
+		ns := append([]neighbour(nil), n.neighbours...)
 		sort.Slice(ns, func(i, j int) bool {
 			if ns[i].relation != ns[j].relation {
 				return ns[i].relation < ns[j].relation
@@ -229,31 +281,24 @@ func mesh(ctx context.Context, socket string) error {
 			return name(ns[i].short) < name(ns[j].short)
 		})
 		var rows [][]cell
-		for _, n := range ns {
-			if (n.devType == 1 || n.devType == 0) && !seen[n.short] {
-				seen[n.short] = true
-				queue = append(queue, n.short)
-			}
+		for _, nb := range ns {
 			rows = append(rows, []cell{
-				{name(n.short), p.bold},
-				{fmt.Sprintf("0x%04x", n.short), p.gray},
-				{devTypes[min(int(n.devType), 3)], ""},
-				{relations[n.relation], ""},
-				{depth(n.depth), ""},
-				{fmt.Sprint(n.lqi), p.lqiColor(n.lqi)},
+				{name(nb.short), p.bold},
+				{fmt.Sprintf("0x%04x", nb.short), p.gray},
+				{devTypes[min(int(nb.devType), 3)], ""},
+				{relations[nb.relation], ""},
+				{depth(nb.depth), ""},
+				{fmt.Sprint(nb.lqi), p.lqiColor(nb.lqi)},
 			})
 		}
 		if len(rows) > 0 {
 			p.printTable([]string{"NEIGHBOUR", "SHORT", "TYPE", "RELATION", "DEPTH", "LQI"}, rows)
 		}
-		if err != nil {
-			fmt.Println(p.c(p.red, "neighbours: "+err.Error()))
+		if n.nErr != nil {
+			fmt.Println(p.c(p.red, "neighbours: "+n.nErr.Error()))
 		}
-
-		raw, err = m.table(ctx, cmdRtgReq, cmdRtgRsp, short, 5)
 		rows = nil
-		for _, e := range raw {
-			r := parseRoute(e)
+		for _, r := range n.routes {
 			col := ""
 			if r.status != 0 {
 				col = p.gray
@@ -263,14 +308,11 @@ func mesh(ctx context.Context, socket string) error {
 		if len(rows) > 0 {
 			fmt.Println()
 			p.printTable([]string{"ROUTE TO", "VIA", "STATUS"}, rows)
-		} else if err == nil {
+		} else if n.rErr == nil {
 			fmt.Println(p.c(p.gray, "no routes"))
 		}
-		if err != nil {
-			fmt.Println(p.c(p.gray, "routes: "+err.Error()))
-		}
-		if len(queue) > 0 {
-			fmt.Println()
+		if n.rErr != nil {
+			fmt.Println(p.c(p.gray, "routes: "+n.rErr.Error()))
 		}
 	}
 	return nil
