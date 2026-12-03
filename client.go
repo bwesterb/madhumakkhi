@@ -76,31 +76,62 @@ func (c *Client) ZNP(ctx context.Context, req ZNPRequest) (ZNPResponse, error) {
 
 // Events calls fn for every event until ctx is done or the stream ends.
 func (c *Client) Events(ctx context.Context, fn func(Event)) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/events", nil)
+	st, err := c.Subscribe(ctx)
 	if err != nil {
 		return err
 	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("daemon: %s", resp.Status)
-	}
-	sc := bufio.NewScanner(resp.Body)
-	for sc.Scan() {
-		var e Event
-		if err := json.Unmarshal(sc.Bytes(), &e); err != nil {
+	defer st.Close()
+	for {
+		e, err := st.Next()
+		if err != nil {
+			if ctx.Err() != nil || err == io.EOF {
+				return nil
+			}
 			return err
 		}
 		fn(e)
 	}
-	if ctx.Err() != nil {
-		return nil
-	}
-	return sc.Err()
 }
+
+// EventStream is a subscription to the daemon's events.
+type EventStream struct {
+	body io.ReadCloser
+	sc   *bufio.Scanner
+}
+
+// Subscribe starts receiving events: every frame from then on is in the
+// stream.
+func (c *Client) Subscribe(ctx context.Context) (*EventStream, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/events", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		return nil, fmt.Errorf("daemon: %s", resp.Status)
+	}
+	return &EventStream{body: resp.Body, sc: bufio.NewScanner(resp.Body)}, nil
+}
+
+// Next returns the next event; io.EOF when the stream ended.
+func (s *EventStream) Next() (Event, error) {
+	var e Event
+	if !s.sc.Scan() {
+		if err := s.sc.Err(); err != nil {
+			return e, err
+		}
+		return e, io.EOF
+	}
+	err := json.Unmarshal(s.sc.Bytes(), &e)
+	return e, err
+}
+
+// Close ends the subscription.
+func (s *EventStream) Close() error { return s.body.Close() }
 
 // Devices returns the devices with what the daemon last heard from them.
 func (c *Client) Devices(ctx context.Context) ([]DeviceStatus, error) {
