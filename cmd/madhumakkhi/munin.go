@@ -34,6 +34,10 @@ func isSensor(d madhumakkhi.DeviceStatus) bool { return strings.HasPrefix(d.Mode
 func isSwitch(d madhumakkhi.DeviceStatus) bool { return strings.HasPrefix(d.Model, "S60ZB") }
 func anyDevice(madhumakkhi.DeviceStatus) bool  { return true }
 
+// onBattery: knobs and sensors; mains devices have no battery (a field
+// without a value would make munin's warning UNKNOWN).
+func onBattery(d madhumakkhi.DeviceStatus) bool { return isKnob(d) || isSensor(d) }
+
 func attrValue(cluster, id uint16) func(madhumakkhi.DeviceStatus, time.Time) (string, bool) {
 	return func(d madhumakkhi.DeviceStatus, _ time.Time) (string, bool) {
 		v, ok := d.Get(cluster, id)
@@ -58,7 +62,7 @@ var muninGraphs = []muninGraph{
 	{id: "madhumakkhi_humidity", title: "Humidity", vlabel: "%", args: "--lower-limit 0 --upper-limit 100",
 		which: isSensor, value: attrValue(0x0405, 0x0000)},
 	{id: "madhumakkhi_battery", title: "Zigbee device batteries", vlabel: "%", args: "--lower-limit 0 --upper-limit 100",
-		which: anyDevice, value: attrValue(0x0001, 0x0021), limits: "%s.warning 20:\n"},
+		which: onBattery, value: attrValue(0x0001, 0x0021), limits: "%s.warning 20:\n"},
 	{id: "madhumakkhi_lqi", title: "Zigbee link quality at the stick", vlabel: "LQI", args: "--lower-limit 0 --upper-limit 255",
 		which: anyDevice, value: func(d madhumakkhi.DeviceStatus, _ time.Time) (string, bool) {
 			if d.LinkQuality == 0 {
