@@ -128,3 +128,16 @@ func (c *Client) Boiler(ctx context.Context) (BoilerStatus, error) {
 	err := c.do(ctx, http.MethodGet, "/boiler", nil, &b)
 	return b, err
 }
+
+// Switches returns the switches.
+func (c *Client) Switches(ctx context.Context) ([]Switch, error) {
+	var l []Switch
+	err := c.do(ctx, http.MethodGet, "/switches", nil, &l)
+	return l, err
+}
+
+// SetSwitch switches a switch on or off.
+func (c *Client) SetSwitch(ctx context.Context, name string, on bool) error {
+	var out struct{}
+	return c.do(ctx, http.MethodPost, "/switches/"+url.PathEscape(name), SwitchRequest{On: on}, &out)
+}

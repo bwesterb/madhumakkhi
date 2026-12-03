@@ -31,6 +31,7 @@ type muninGraph struct {
 
 func isKnob(d madhumakkhi.DeviceStatus) bool   { return strings.HasPrefix(d.Model, "TRV") }
 func isSensor(d madhumakkhi.DeviceStatus) bool { return strings.HasPrefix(d.Model, "SNZB") }
+func isSwitch(d madhumakkhi.DeviceStatus) bool { return strings.HasPrefix(d.Model, "S60ZB") }
 func anyDevice(madhumakkhi.DeviceStatus) bool  { return true }
 
 func attrValue(cluster, id uint16) func(madhumakkhi.DeviceStatus, time.Time) (string, bool) {
@@ -52,6 +53,8 @@ var muninGraphs = []muninGraph{
 			}
 			return fmt.Sprint(v.N & 1), true
 		}},
+	{id: "madhumakkhi_power", title: "Switches: power", vlabel: "W", args: "--lower-limit 0",
+		which: isSwitch, value: attrValue(0x0b04, 0x050b)},
 	{id: "madhumakkhi_humidity", title: "Humidity", vlabel: "%", args: "--lower-limit 0 --upper-limit 100",
 		which: isSensor, value: attrValue(0x0405, 0x0000)},
 	{id: "madhumakkhi_battery", title: "Zigbee device batteries", vlabel: "%", args: "--lower-limit 0 --upper-limit 100",

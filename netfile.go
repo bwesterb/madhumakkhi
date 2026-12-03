@@ -38,6 +38,8 @@ type Device struct {
 	Name  string `json:"name,omitempty"`
 	Room  string `json:"room,omitempty"`
 	Model string `json:"model,omitempty"`
+	// From the config: how HomeKit shows a switch.
+	HomeKit string `json:"homekit,omitempty"`
 }
 
 // Short is a short network address, written as "0x450f".
@@ -161,7 +163,7 @@ func (ds *devices) setConfig(c *Config) {
 func (ds *devices) deviceLocked(d *netDevice) Device {
 	dev := Device{IEEE: d.IEEE, Short: d.Short, Model: d.Model}
 	if c, ok := ds.cfg.device(d.IEEE); ok {
-		dev.Name, dev.Room = c.name, c.Room
+		dev.Name, dev.Room, dev.HomeKit = c.name, c.Room, c.HomeKit
 	}
 	return dev
 }
@@ -188,6 +190,24 @@ func (ds *devices) list() []Device {
 		return a.Short < b.Short
 	})
 	return out
+}
+
+// setModel notes a device's model; it reports whether that is news.
+func (ds *devices) setModel(short uint16, model string) bool {
+	ds.mu.Lock()
+	defer ds.mu.Unlock()
+	if ds.file == nil {
+		return false
+	}
+	for _, d := range ds.file.Devices {
+		if uint16(d.Short) == short && d.Model != model {
+			log.Printf("device %s: model %s", ds.labelLocked(d), model)
+			d.Model = model
+			ds.saveLocked()
+			return true
+		}
+	}
+	return false
 }
 
 // byShort returns the device with this short address.

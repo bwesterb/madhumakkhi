@@ -41,6 +41,9 @@ type BoilerConfig struct {
 type DeviceConfig struct {
 	IEEE IEEE   `toml:"ieee"`
 	Room string `toml:"room"`
+	// For a switch: how HomeKit shows it: outlet (the default), light, or
+	// none (not at all).
+	HomeKit string `toml:"homekit"`
 
 	name string
 }
@@ -71,6 +74,11 @@ func (c *Config) index() error {
 	for name, d := range c.Devices {
 		if !nameRE.MatchString(name) {
 			return fmt.Errorf("device %q: names are lowercase letters, digits and dashes, starting with a letter", name)
+		}
+		switch d.HomeKit {
+		case "", "outlet", "light", "none":
+		default:
+			return fmt.Errorf("device %q: homekit %q: want outlet, light or none", name, d.HomeKit)
 		}
 		if d.IEEE == 0 {
 			return fmt.Errorf("device %q: no ieee", name)

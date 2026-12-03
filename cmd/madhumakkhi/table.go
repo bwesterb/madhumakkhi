@@ -64,7 +64,7 @@ func (p palette) printTable(header []string, rows [][]cell) {
 // devicesTables shows knobs and sensors as tables, and anything else as
 // a full listing.
 func devicesTables(p palette, l []madhumakkhi.DeviceStatus, now time.Time) {
-	var knobs, sensors [][]cell
+	var knobs, sensors, switches [][]cell
 	var other []madhumakkhi.DeviceStatus
 	val := func(d madhumakkhi.DeviceStatus, cluster, id uint16) cell {
 		if v, ok := d.Get(cluster, id); ok {
@@ -105,6 +105,8 @@ func devicesTables(p palette, l []madhumakkhi.DeviceStatus, now time.Time) {
 		case d.Name != "" && strings.HasPrefix(d.Model, "SNZB"):
 			row := []cell{name, val(d, 0x0402, 0x0000), val(d, 0x0405, 0x0000), battery(p, d)}
 			sensors = append(sensors, append(row, seen(d)...))
+		case d.Name != "" && isSwitch(d):
+			switches = append(switches, append(switchRow(p, d, val), seen(d)...))
 		default:
 			other = append(other, d)
 		}
@@ -117,6 +119,12 @@ func devicesTables(p palette, l []madhumakkhi.DeviceStatus, now time.Time) {
 			fmt.Println()
 		}
 		p.printTable([]string{"SENSOR", "°C", "HUMIDITY %", "BATT %", "SEEN", "LQI"}, sensors)
+	}
+	if len(switches) > 0 {
+		if len(knobs)+len(sensors) > 0 {
+			fmt.Println()
+		}
+		p.printTable(switchHeader, switches)
 	}
 	if len(other) > 0 {
 		fmt.Println()
@@ -133,4 +141,14 @@ func battery(p palette, d madhumakkhi.DeviceStatus) cell {
 		return cell{v.Plain(), p.red + p.bold}
 	}
 	return cell{v.Plain(), ""}
+}
+
+var switchHeader = []string{"SWITCH", "STATE", "W", "kWh", "V", "SEEN", "LQI"}
+
+func switchRow(p palette, d madhumakkhi.DeviceStatus, val func(madhumakkhi.DeviceStatus, uint16, uint16) cell) []cell {
+	state := val(d, 0x0006, 0x0000)
+	if v, ok := d.Get(0x0006, 0x0000); ok && v.N != 0 {
+		state.color = p.yellow + p.bold
+	}
+	return []cell{{d.Name, p.bold + p.cyan}, state, val(d, 0x0b04, 0x050b), val(d, 0x0702, 0x0000), val(d, 0x0b04, 0x0505)}
 }

@@ -69,6 +69,7 @@ type Daemon struct {
 	pt           passthrough
 	rooms        rooms
 	boiler       boiler
+	sw           switches
 	netMu        sync.Mutex // one ensureNetwork at a time
 	stateChanges chan byte  // ZDO_STATE_CHANGE_IND states
 }
@@ -145,6 +146,7 @@ func (d *Daemon) open(ctx context.Context, port io.ReadWriteCloser) error {
 	go d.saveStatePeriodically()
 	go d.keepRooms()
 	go d.runBoiler()
+	go d.keepSwitches()
 	return nil
 }
 
@@ -194,6 +196,7 @@ func (d *Daemon) onFrame(dir znp.Direction, f znp.Frame) {
 			d.live.update(m.ZCL, e.Time)
 			d.passOn(m.ZCL)
 			d.watchKnob(m.ZCL)
+			d.watchModel(m.ZCL)
 			if c := m.ZCL.Cluster; c == clusterTemperature || c == clusterThermostat {
 				d.pokeBoiler()
 			}
@@ -205,6 +208,10 @@ func (d *Daemon) onFrame(dir znp.Direction, f znp.Frame) {
 		case m.Announce != nil:
 			prev, _ := d.devices.seen(m.Announce.IEEE, m.Announce.Short)
 			d.live.moved(prev, m.Announce.Short)
+			if dev, ok := d.devices.byShort(m.Announce.Short); ok && dev.Model == "" {
+				// Give it a moment to settle after joining.
+				go func() { time.Sleep(5 * time.Second); d.askModel(m.Announce.Short) }()
+			}
 		}
 		m.Names = d.devices.names(m.shorts())
 	}

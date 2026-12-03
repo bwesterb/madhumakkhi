@@ -47,6 +47,8 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc("GET /rooms", d.handleRooms)
 	mux.HandleFunc("GET /boiler", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, d.Boiler()) })
 	mux.HandleFunc("POST /rooms/{name}", d.handleSetRoom)
+	mux.HandleFunc("GET /switches", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, d.Switches()) })
+	mux.HandleFunc("POST /switches/{name}", d.handleSetSwitch)
 	return mux
 }
 
@@ -195,4 +197,17 @@ func (d *Daemon) handleSetRoom(w http.ResponseWriter, r *http.Request) {
 
 func (d *Daemon) handleDevices(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, d.live.status(d.devices.list()))
+}
+
+func (d *Daemon) handleSetSwitch(w http.ResponseWriter, r *http.Request) {
+	var req SwitchRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := d.SetSwitch(r.PathValue("name"), req.On); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{})
 }

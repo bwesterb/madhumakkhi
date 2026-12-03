@@ -15,6 +15,9 @@ func TestHomeKit(t *testing.T) {
 		{IEEE: 1, Short: 0x1001, Model: "TRVZB"},
 		{IEEE: 2, Short: 0x1002, Model: "SNZB-02P"},
 		{IEEE: 3, Short: 0x1003, Model: "SNZB-02P"},
+		{IEEE: 4, Short: 0x1004, Model: "S60ZBTPF"},
+		{IEEE: 5, Short: 0x1005, Model: "S60ZBTPF"},
+		{IEEE: 6, Short: 0x1006, Model: "S60ZBTPF"},
 	}}}
 	d.devices.setConfig(parseConfig(t, `
 [devices.office]
@@ -26,6 +29,15 @@ room = "office"
 [devices.bathroom-sensor]
 ieee = "00:00:00:00:00:00:00:03"
 room = "bathroom"
+[devices.amplifier]
+ieee = "00:00:00:00:00:00:00:04"
+room = "living"
+[devices.lamp]
+ieee = "00:00:00:00:00:00:00:05"
+homekit = "light"
+[devices.hidden]
+ieee = "00:00:00:00:00:00:00:06"
+homekit = "none"
 `))
 	d.rooms.init()
 	d.rooms.targets["office"] = &roomTarget{Target: 2150}
@@ -40,15 +52,34 @@ room = "bathroom"
 	report(0x1002, 0x0405, 0, zcl.TypeUint16, 3550)
 	report(0x1002, 0x0001, 0x0021, zcl.TypeUint8, 30) // 15 %
 	report(0x1003, clusterTemperature, 0, zcl.TypeInt16, 2610)
+	report(0x1004, clusterOnOff, attrOnOff, zcl.TypeBool, 1)
+	report(0x1004, clusterElectrical, attrPower, zcl.TypeInt16, 15)
+	report(0x1005, clusterOnOff, attrOnOff, zcl.TypeBool, 1)
 
-	_, accs, rooms := d.homekitAccessories()
-	if len(accs) != 2 || rooms[0].name != "bathroom" || rooms[1].name != "office" || rooms[0].therm != nil {
+	_, accs, rooms, sws := d.homekitAccessories()
+	// A switch in a room doesn't make it a sensor room.
+	if len(rooms) != 2 || rooms[0].name != "bathroom" || rooms[1].name != "office" || rooms[0].therm != nil {
 		t.Fatalf("rooms %v", rooms)
+	}
+	if len(accs) != 4 || len(sws) != 2 || sws[0].name != "amplifier" || sws[0].inUse == nil || sws[1].name != "lamp" || sws[1].inUse != nil {
+		t.Fatalf("switches %v", sws)
+	}
+	if accs[2].Id != accessoryID("switch:amplifier") {
+		t.Fatal("switch accessory ID")
 	}
 	if accs[0].Id == accs[1].Id || accs[1].Id != accessoryID("office") {
 		t.Fatal("accessory IDs")
 	}
-	d.refreshHomeKit(rooms)
+	d.refreshHomeKit(rooms, sws)
+	if !sws[0].on.Value() || !sws[0].inUse.Value() || !sws[1].on.Value() {
+		t.Errorf("switches on %v (in use %v), %v", sws[0].on.Value(), sws[0].inUse.Value(), sws[1].on.Value())
+	}
+	report(0x1004, clusterElectrical, attrPower, zcl.TypeInt16, 1)
+	report(0x1005, clusterOnOff, attrOnOff, zcl.TypeBool, 0)
+	d.refreshHomeKit(rooms, sws)
+	if sws[0].inUse.Value() || sws[1].on.Value() {
+		t.Error("amplifier still in use, or lamp still on")
+	}
 	bath, office := rooms[0], rooms[1]
 	if bath.temp.Value() != 26.1 {
 		t.Errorf("bathroom %v °C", bath.temp.Value())
@@ -67,7 +98,7 @@ room = "bathroom"
 
 	// Turned off (SetRoom would also write to the knob).
 	d.rooms.targets["office"].Off = true
-	d.refreshHomeKit(rooms)
+	d.refreshHomeKit(rooms, sws)
 	if th.TargetHeatingCoolingState.Value() != characteristic.TargetHeatingCoolingStateOff {
 		t.Error("office not off")
 	}

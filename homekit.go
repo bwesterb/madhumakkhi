@@ -14,10 +14,11 @@ import (
 	"github.com/brutella/hap/service"
 )
 
-// HomeKit: one bridge with a thermostat per room with knobs, and a
-// temperature (and humidity) sensor per other room with a sensor. Each
-// shows the lowest battery among the room's devices. The accessories are
-// fixed when the daemon starts: a new room needs a restart.
+// HomeKit: one bridge with a thermostat per room with knobs, a
+// temperature (and humidity) sensor per other room with a sensor, and an
+// outlet or light per switch. Rooms show the lowest battery among their
+// devices. The accessories are fixed when the daemon starts: a new room
+// or switch needs a restart.
 
 // HomeKitConfig is the [homekit] section.
 type HomeKitConfig struct {
@@ -39,6 +40,12 @@ type hkRoom struct {
 	battery *service.BatteryService
 }
 
+type hkSwitch struct {
+	name  string
+	on    *characteristic.On
+	inUse *characteristic.OutletInUse // nil for a light
+}
+
 // accessoryID is a stable ID for a room's accessory (1 is the bridge).
 func accessoryID(room string) uint64 {
 	h := fnv.New32a()
@@ -57,7 +64,7 @@ func title(s string) string {
 // ServeHomeKit runs the HomeKit bridge until ctx is done. db is where it
 // keeps its keys and pairings.
 func (d *Daemon) ServeHomeKit(ctx context.Context, cfg HomeKitConfig, db string) error {
-	bridge, accs, rooms := d.homekitAccessories()
+	bridge, accs, rooms, sws := d.homekitAccessories()
 	srv, err := hap.NewServer(hap.NewFsStore(db), bridge, accs...)
 	if err != nil {
 		return err
@@ -68,7 +75,7 @@ func (d *Daemon) ServeHomeKit(ctx context.Context, cfg HomeKitConfig, db string)
 		t := time.NewTicker(homekitRefresh)
 		defer t.Stop()
 		for {
-			d.refreshHomeKit(rooms)
+			d.refreshHomeKit(rooms, sws)
 			select {
 			case <-t.C:
 			case <-ctx.Done():
@@ -76,12 +83,12 @@ func (d *Daemon) ServeHomeKit(ctx context.Context, cfg HomeKitConfig, db string)
 			}
 		}
 	}()
-	log.Printf("homekit: %d rooms on %s", len(rooms), cfg.Addr)
+	log.Printf("homekit: %d rooms and %d switches on %s", len(rooms), len(sws), cfg.Addr)
 	return srv.ListenAndServe(ctx)
 }
 
 // homekitAccessories makes the bridge and an accessory per room.
-func (d *Daemon) homekitAccessories() (*accessory.A, []*accessory.A, []*hkRoom) {
+func (d *Daemon) homekitAccessories() (*accessory.A, []*accessory.A, []*hkRoom, []*hkSwitch) {
 	bridge := accessory.NewBridge(accessory.Info{Name: "madhumakkhi", Manufacturer: "madhumakkhi", Model: "bridge"})
 	bridge.Id = 1
 
@@ -90,7 +97,7 @@ func (d *Daemon) homekitAccessories() (*accessory.A, []*accessory.A, []*hkRoom) 
 	knobs := knobRooms(d.devices.list())
 	sensorRooms := map[string]bool{}
 	for _, dev := range d.devices.list() {
-		if dev.Room != "" && !isKnobModel(dev.Model) && knobs[dev.Room] == nil {
+		if dev.Room != "" && !isKnobModel(dev.Model) && !isSwitchModel(dev.Model) && knobs[dev.Room] == nil {
 			sensorRooms[dev.Room] = true
 		}
 	}
@@ -145,11 +152,56 @@ func (d *Daemon) homekitAccessories() (*accessory.A, []*accessory.A, []*hkRoom) 
 		accs = append(accs, a)
 	}
 
-	return bridge.A, accs, rooms
+	var sws []*hkSwitch
+	for _, dev := range d.switchList() {
+		if dev.HomeKit == "none" {
+			continue
+		}
+		name := dev.Name
+		info := accessory.Info{Name: title(name), Manufacturer: "madhumakkhi", Model: "switch", SerialNumber: name}
+		s := &hkSwitch{name: name}
+		var a *accessory.A
+		if dev.HomeKit == "light" {
+			l := accessory.NewLightbulb(info)
+			a, s.on = l.A, l.Lightbulb.On
+		} else {
+			o := accessory.NewOutlet(info)
+			a, s.on, s.inUse = o.A, o.Outlet.On, o.Outlet.OutletInUse
+		}
+		s.on.OnValueRemoteUpdate(func(on bool) {
+			if err := d.SetSwitch(name, on); err != nil {
+				log.Printf("homekit: %s: %v", name, err)
+			}
+		})
+		a.Id = accessoryID("switch:" + name)
+		sws = append(sws, s)
+		accs = append(accs, a)
+	}
+	return bridge.A, accs, rooms, sws
 }
 
 // refreshHomeKit copies the rooms' current state into the accessories.
-func (d *Daemon) refreshHomeKit(rooms []*hkRoom) {
+func (d *Daemon) refreshHomeKit(rooms []*hkRoom, sws []*hkSwitch) {
+	byName := map[string]Switch{}
+	for _, s := range d.Switches() {
+		byName[s.Name] = s
+	}
+	for _, hs := range sws {
+		s, ok := byName[hs.name]
+		if !ok {
+			continue
+		}
+		if s.On != nil {
+			hs.on.SetValue(*s.On)
+		}
+		if hs.inUse != nil {
+			hs.inUse.SetValue(s.On != nil && *s.On && s.Power != nil && *s.Power > inUseWatts)
+		}
+	}
+	d.refreshRooms(rooms)
+}
+
+func (d *Daemon) refreshRooms(rooms []*hkRoom) {
 	byName := map[string]Room{}
 	for _, r := range d.Rooms() {
 		byName[r.Name] = r

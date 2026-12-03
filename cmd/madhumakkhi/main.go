@@ -39,6 +39,8 @@ commands:
   devices [-all]               the devices and their latest values
   rooms                        the rooms: temperature, target, heating
   set ROOM °C|off|on           set a room's target, or turn it off or on
+  switches                     the switches: state, power, energy
+  on|off SWITCH                switch a switch on or off
   munin [config]               munin multigraph plugin output
 
 The socket defaults to %s.
@@ -76,6 +78,13 @@ func main() {
 		err = listRooms(ctx, *socket)
 	case "set":
 		err = setRoom(ctx, *socket, args)
+	case "switches":
+		err = listSwitches(ctx, *socket)
+	case "on", "off":
+		if len(args) != 1 {
+			usage()
+		}
+		err = madhumakkhi.NewClient(*socket).SetSwitch(ctx, args[0], flag.Arg(0) == "on")
 	default:
 		usage()
 	}
@@ -275,4 +284,33 @@ func watch(ctx context.Context, socket string) error {
 			fmt.Printf("%s %s %s\n", t, arrow, raw)
 		}
 	})
+}
+
+// listSwitches shows the switches' table from devices.
+func listSwitches(ctx context.Context, socket string) error {
+	l, err := madhumakkhi.NewClient(socket).Devices(ctx)
+	if err != nil {
+		return err
+	}
+	p := newPalette()
+	now := time.Now()
+	var rows [][]cell
+	for _, d := range l {
+		if d.Name == "" || !isSwitch(d) {
+			continue
+		}
+		val := func(d madhumakkhi.DeviceStatus, cluster, id uint16) cell {
+			if v, ok := d.Get(cluster, id); ok {
+				return cell{v.Plain(), ""}
+			}
+			return cell{"-", p.gray}
+		}
+		lqi := cell{"-", p.gray}
+		if d.LinkQuality != 0 {
+			lqi = cell{fmt.Sprint(d.LinkQuality), p.lqiColor(d.LinkQuality)}
+		}
+		rows = append(rows, append(switchRow(p, d, val), cell{madhumakkhi.Ago(d.LastSeen, now), p.ageColor(d.LastSeen, now)}, lqi))
+	}
+	p.printTable(switchHeader, rows)
+	return nil
 }
