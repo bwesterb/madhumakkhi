@@ -22,12 +22,17 @@ import (
 //	addr = "10.0.0.1:33140"
 //	ifaces = ["br-lan"]
 //
+//	[http]
+//	listen = "10.0.0.1:33141"
+//	allow = ["10.0.0.15"]
+//
 // Devices are named by their key and found by their IEEE address. Room
 // links devices: a sensor's temperature goes to the knobs in its room.
 type Config struct {
 	Devices map[string]*DeviceConfig `toml:"devices"`
 	Boiler  BoilerConfig             `toml:"boiler"`
 	HomeKit HomeKitConfig            `toml:"homekit"`
+	HTTP    HTTPConfig               `toml:"http"`
 
 	byIEEE map[IEEE]*DeviceConfig
 }
@@ -70,6 +75,9 @@ func (c *Config) index() error {
 	c.byIEEE = make(map[IEEE]*DeviceConfig)
 	if p := c.HomeKit.Pin; p != "" && (len(p) != 8 || strings.Trim(p, "0123456789") != "") {
 		return fmt.Errorf("homekit: pin %q: want eight digits", p)
+	}
+	if err := c.HTTP.check(); err != nil {
+		return err
 	}
 	for name, d := range c.Devices {
 		if !nameRE.MatchString(name) {

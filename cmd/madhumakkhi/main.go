@@ -169,6 +169,13 @@ func runDaemon(ctx context.Context, socket string, args []string) error {
 			}
 		}()
 	}
+	if h := d.HTTP(); h.Listen != "" {
+		go func() {
+			if err := d.ServeLAN(serveCtx, h.Listen); err != nil {
+				stopServing(fmt.Errorf("http: %w", err))
+			}
+		}()
+	}
 	log.Printf("listening on %s", socket)
 	if err := d.Serve(serveCtx, socket); err != nil {
 		return err
