@@ -205,13 +205,11 @@ func (d *Daemon) onFrame(dir znp.Direction, f znp.Frame) {
 		case m.Joined != nil:
 			prev, _ := d.devices.seen(m.Joined.IEEE, m.Joined.Short)
 			d.live.moved(prev, m.Joined.Short)
+			d.askModelSoon(m.Joined.Short)
 		case m.Announce != nil:
 			prev, _ := d.devices.seen(m.Announce.IEEE, m.Announce.Short)
 			d.live.moved(prev, m.Announce.Short)
-			if dev, ok := d.devices.byShort(m.Announce.Short); ok && dev.Model == "" {
-				// Give it a moment to settle after joining.
-				go func() { time.Sleep(5 * time.Second); d.askModel(m.Announce.Short) }()
-			}
+			d.askModelSoon(m.Announce.Short)
 		}
 		m.Names = d.devices.names(m.shorts())
 	}

@@ -205,6 +205,15 @@ func (d *Daemon) askModel(short uint16) {
 	d.readAttrs(short, clusterBasic, 0x0004, attrModel)
 }
 
+// askModelSoon asks a device that just joined or announced itself for its
+// model, if we don't know it: a battery device is awake then. It gets a
+// moment to settle first.
+func (d *Daemon) askModelSoon(short uint16) {
+	if dev, ok := d.devices.byShort(short); ok && dev.Model == "" {
+		go func() { time.Sleep(5 * time.Second); d.askModel(short) }()
+	}
+}
+
 // watchModel notes a model a device reports or answers.
 func (d *Daemon) watchModel(z *ZCLMessage) {
 	if z.Outgoing || z.Cluster != clusterBasic {
