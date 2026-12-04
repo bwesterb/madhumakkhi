@@ -1,0 +1,172 @@
+package madhumakkhi
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/bwesterb/madhumakkhi/zcl"
+)
+
+func TestParseOT(t *testing.T) {
+	ms := parseOT("T10015A00B50013700\r\n")
+	if len(ms) != 2 || ms[0].src != 'T' || ms[0].typ != otWrite || ms[0].id != 1 || f88(ms[0].val) != 90 ||
+		ms[1].src != 'B' || ms[1].typ != otWriteAck || f88(ms[1].val) != 55 {
+		t.Fatalf("%+v", ms)
+	}
+	if len(parseOT("PR: A=OpenTherm Gateway 6.8")) != 0 {
+		t.Fatal("a reply parsed as a message")
+	}
+	if f88(0xff80) != -0.5 {
+		t.Fatal("negative f8.8")
+	}
+}
+
+// fakeOTGW records the commands it gets.
+type fakeOTGW struct {
+	mu   sync.Mutex
+	cmds []string
+}
+
+func (f *fakeOTGW) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	var c struct{ Command string }
+	json.NewDecoder(r.Body).Decode(&c)
+	f.mu.Lock()
+	f.cmds = append(f.cmds, c.Command)
+	f.mu.Unlock()
+	fmt.Fprint(w, `{"status":"queued"}`)
+}
+
+func (f *fakeOTGW) take() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s := strings.Join(f.cmds, " ")
+	f.cmds = nil
+	return s
+}
+
+func TestSteerOTGW(t *testing.T) {
+	gw := &fakeOTGW{}
+	srv := httptest.NewServer(gw)
+	defer srv.Close()
+
+	d := &Daemon{}
+	d.devices = devices{file: &NetworkFile{Devices: []*netDevice{
+		{IEEE: 1, Short: 0x1001, Model: "TRVZB"},
+		{IEEE: 2, Short: 0x1002, Model: "SNZB-02P"},
+	}}}
+	d.devices.setConfig(parseConfig(t, `
+[boiler]
+otgw = "`+strings.TrimPrefix(srv.URL, "http://")+`"
+[devices.office]
+ieee = "00:00:00:00:00:00:00:01"
+room = "office"
+[devices.office-sensor]
+ieee = "00:00:00:00:00:00:00:02"
+room = "office"
+`))
+	d.rooms.init()
+	d.rooms.targets["office"] = &roomTarget{Target: 2200}
+	office := func(centi int64) {
+		d.live.update(&ZCLMessage{Peer: 0x1002, Endpoint: 1, Cluster: clusterTemperature,
+			Header: zcl.Header{Command: zcl.ReportAttributes},
+			Attrs:  []zcl.Attr{{ID: 0, Type: zcl.TypeInt16, N: uint64(centi)}}}, time.Now())
+	}
+	demand := func(rooms ...string) {
+		d.boiler.mu.Lock()
+		d.boiler.status.Demand = rooms
+		d.boiler.mu.Unlock()
+	}
+	now := time.Date(2026, 12, 4, 18, 0, 0, 0, time.UTC)
+	ot := func(lines ...string) {
+		d.ot.mu.Lock()
+		for _, l := range lines {
+			for _, m := range parseOT(l) {
+				d.ot.handle(m, now)
+			}
+		}
+		d.ot.mu.Unlock()
+	}
+	silent := false
+	step := func(want string) {
+		t.Helper()
+		if !silent {
+			ot("T00000300") // the thermostat polls all the time
+		}
+		d.steerOTGW(now)
+		if got := gw.take(); got != want {
+			t.Fatalf("%s: sent %q, want %q (%+v)", now.Format("15:04"), got, want, d.OTGW())
+		}
+	}
+	status := func(flame bool, mod float64) {
+		lo := 0x02 // CH active
+		if flame {
+			lo |= 0x08
+		}
+		ot(fmt.Sprintf("B4000%04X", 0x0300|lo), fmt.Sprintf("B4011%04X", int(mod*256)))
+	}
+	water := func(c float64) { ot(fmt.Sprintf("B4019%04X", int(c*256))) }
+	setpoint := func(c float64) { ot(fmt.Sprintf("B5001%04X", int(c*256))) }
+
+	// No messages from the gateway yet: nothing sent.
+	office(2190)
+	demand("office")
+	silent = true
+	step("")
+	silent = false
+	// Messages, office asks, 0.1 °C below: start at 55 (floor 46).
+	status(false, 0)
+	water(40)
+	step("CS=55 CH=1")
+	if o := d.OTGW(); !o.Steering || o.Target != 55 || !o.CH {
+		t.Fatalf("%+v", o)
+	}
+	// It burns at minimum for 8 minutes and overshoots to 58: up to 58,
+	// pause until 10 minutes after the burn.
+	setpoint(55)
+	status(true, 0)
+	now = now.Add(8 * time.Minute)
+	water(58)
+	status(false, 0)
+	step("CS=10 CH=0")
+	if o := d.OTGW(); o.Target != 58 || o.CH {
+		t.Fatalf("%+v", o)
+	}
+	now = now.Add(5 * time.Minute)
+	step("CS=10 CH=0")
+	now = now.Add(6 * time.Minute)
+	step("CS=58 CH=1")
+	// A steady burn modulating at 30 %: down by one after 5 minutes, and
+	// not again within the next 5.
+	setpoint(58)
+	status(true, 30)
+	now = now.Add(5 * time.Minute)
+	step("CS=57 CH=1")
+	now = now.Add(time.Minute)
+	step("CS=57 CH=1")
+	// No room asks: heating off; the next period starts at 57.
+	demand()
+	step("CS=10 CH=0")
+	demand("office")
+	step("CS=57 CH=1")
+	// The office far below target: the comfort floor (45 + 10 × 2.2).
+	office(1980)
+	step("CS=67 CH=1")
+	// Closer: the floor (53) is below the adaptive 57 again. The office
+	// doesn't warm for 15 minutes: up by 2.
+	office(2120)
+	step("CS=57 CH=1")
+	now = now.Add(16 * time.Minute)
+	office(2125)
+	step("CS=59 CH=1")
+	// The gateway goes silent: back to the thermostat, once.
+	silent = true
+	now = now.Add(3 * time.Minute)
+	step("CS=0")
+	step("")
+}

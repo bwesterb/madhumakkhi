@@ -40,6 +40,10 @@ type Config struct {
 // BoilerConfig is the [boiler] section: how we make the boiler fire.
 type BoilerConfig struct {
 	InComfort string `toml:"incomfort"` // the LAN2RF gateway's address
+	// The OpenTherm Gateway's address: if set, we steer the boiler's flow
+	// temperature through it, and keep the thermostat at otgwFallback
+	// through the LAN2RF.
+	OTGW string `toml:"otgw"`
 }
 
 // DeviceConfig is one [devices.NAME] section.

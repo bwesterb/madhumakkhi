@@ -70,6 +70,7 @@ type Daemon struct {
 	rooms        rooms
 	boiler       boiler
 	sw           switches
+	ot           otgw
 	netMu        sync.Mutex // one ensureNetwork at a time
 	stateChanges chan byte  // ZDO_STATE_CHANGE_IND states
 }
@@ -146,6 +147,7 @@ func (d *Daemon) open(ctx context.Context, port io.ReadWriteCloser) error {
 	go d.saveStatePeriodically()
 	go d.keepRooms()
 	go d.runBoiler()
+	go d.runOTGW()
 	go d.keepSwitches()
 	return nil
 }

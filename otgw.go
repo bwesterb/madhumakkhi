@@ -1,0 +1,452 @@
+package madhumakkhi
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"log"
+	"math"
+	"net"
+	"net/http"
+	"regexp"
+	"sync"
+	"time"
+)
+
+// The OpenTherm Gateway (OTGW, OTGW-firmware on an ESP8266 with the PIC
+// gateway firmware) sits between the thermostat and the boiler. We follow
+// every OpenTherm message on its raw stream (TCP 25238) and steer the
+// boiler's flow temperature with its control setpoint override: CS=°C and
+// CH=0/1 through its REST API, repeated every 30 s. The gateway drops an
+// override that isn't repeated within a minute and then passes on what the
+// thermostat asks again, so if we stop, the thermostat takes over; for that
+// we keep it at a safe setpoint through the LAN2RF (otgwFallback).
+//
+// The flow temperature adapts:
+//   - The boiler can't burn below ~7 kW. If the open radiators take less at
+//     the current setpoint, the water overshoots it and the flame goes out:
+//     we raise the setpoint (waterUp), and after a short burn wait a while
+//     before the next (burnPause).
+//   - If it burns steadily above its minimum modulation, the radiators take
+//     more than the minimum: we lower it (waterDown every waterDownEvery),
+//     for cooler return water and better condensing.
+//   - Comfort: a floor that rises with how far the coldest asking room is
+//     below its target, and a step up when an asking room doesn't warm.
+//
+// A heating period starts at the setpoint the previous one ended with.
+const (
+	otgwStreamPort = 25238
+	otgwSilence    = time.Minute     // no line for this long: reconnect
+	otgwStale      = 2 * time.Minute // no message for this long: don't steer
+	otgwFallback   = 20              // °C: the thermostat's setpoint while we steer
+
+	waterMin, waterMax = 40.0, 75.0 // °C
+	waterStart         = 55.0
+	waterUp            = 3.0 // after a burn the water ended above the setpoint
+	overshoot          = 2.0 // °C above the setpoint at which a burn's end counts as overshoot
+	waterDown          = 1.0
+	waterDownEvery     = 5 * time.Minute
+	modAboveMin        = 10.0 // %: modulating above the minimum
+	shortBurn          = 10 * time.Minute
+	burnPause          = 10 * time.Minute // after a short burn, from its end
+	idleCS             = 10               // °C: CS while no room asks (with CH=0)
+
+	comfortBase      = 45.0 // °C floor at no deficit,
+	comfortPerDegree = 10.0 // plus this per °C the coldest asking room is below target
+	stallAfter       = 15 * time.Minute
+	stallRise        = 0.1 // °C an asking room should rise in stallAfter
+	comfortStep      = 2.0
+	urgentDeficit    = 1.0 // °C below target: no pause after short burns
+)
+
+// OTGWStatus is what we know from the OpenTherm Gateway, in GET /boiler.
+type OTGWStatus struct {
+	Host       string    `json:"host"`
+	Connected  bool      `json:"connected"`
+	Seen       time.Time `json:"seen,omitzero"` // last message
+	Flame      bool      `json:"flame"`
+	Heating    bool      `json:"heating"`   // CH active
+	HotWater   bool      `json:"hot_water"` // DHW active
+	Fault      bool      `json:"fault,omitempty"`
+	Water      float64   `json:"water"`      // flow temperature, °C
+	Setpoint   float64   `json:"setpoint"`   // the control setpoint the boiler got
+	Thermostat float64   `json:"thermostat"` // the control setpoint the thermostat asked
+	Modulation float64   `json:"modulation"` // %
+	Pressure   float64   `json:"pressure"`   // bar
+	Outside    float64   `json:"outside"`    // °C, as the boiler reports it
+	HotWaterT  float64   `json:"hot_water_temp"`
+	Starts     uint64    `json:"starts"`     // the boiler's burner start counter
+	BurnHours  uint64    `json:"burn_hours"` // the boiler's burner hours counter
+	// Our steering.
+	Steering bool      `json:"steering"`
+	Target   float64   `json:"target,omitempty"` // °C we ask (CS)
+	CH       bool      `json:"ch"`               // heating enabled by us
+	Pause    time.Time `json:"pause,omitzero"`   // no burn before
+	Reason   string    `json:"reason,omitempty"` // of the last change
+}
+
+type burnEnd struct {
+	at       time.Time
+	dur      time.Duration
+	heating  bool // not hot water
+	water    float64
+	setpoint float64
+}
+
+type otgw struct {
+	mu        sync.Mutex
+	st        OTGWStatus
+	flameFrom time.Time
+	burnDHW   bool
+	ends      []burnEnd
+
+	// steering
+	period     bool    // rooms ask
+	sp         float64 // the adaptive setpoint (before the comfort floor)
+	lastGood   float64
+	lastDown   time.Time
+	lastBump   time.Time
+	history    map[string][]tempSample // asking rooms' temperatures
+	overriding bool
+}
+
+type tempSample struct {
+	at time.Time
+	t  float64
+}
+
+// otgwHost returns the OTGW from the config; "" if none.
+func (ds *devices) otgwHost() string {
+	ds.mu.Lock()
+	defer ds.mu.Unlock()
+	if ds.cfg == nil {
+		return ""
+	}
+	return ds.cfg.Boiler.OTGW
+}
+
+var otMessageRE = regexp.MustCompile(`[TBRA][0-9A-F]{8}`)
+
+// parseOT reads the OpenTherm messages in a line of the stream, as
+// otmonitor shows them: source (T thermostat, B boiler, R and A the gateway
+// to the boiler and to the thermostat), then the frame in hex. A line can
+// hold two when the gateway dropped a newline.
+func parseOT(line string) []otMessage {
+	var out []otMessage
+	for _, tok := range otMessageRE.FindAllString(line, -1) {
+		b, err := hex.DecodeString(tok[1:])
+		if err != nil {
+			continue
+		}
+		out = append(out, otMessage{src: tok[0], typ: (b[0] >> 4) & 7, id: b[1], val: uint16(b[2])<<8 | uint16(b[3])})
+	}
+	return out
+}
+
+type otMessage struct {
+	src, typ, id byte
+	val          uint16
+}
+
+const (
+	otReadAck  = 4
+	otWriteAck = 5
+	otWrite    = 1
+)
+
+func f88(v uint16) float64 { return float64(int16(v)) / 256 }
+
+// handle notes one message.
+func (o *otgw) handle(m otMessage, now time.Time) {
+	st := &o.st
+	st.Seen = now
+	switch {
+	case m.src == 'B' && (m.typ == otReadAck || m.typ == otWriteAck):
+		switch m.id {
+		case 0:
+			lo := m.val & 0xff
+			flame := lo&8 != 0
+			st.Fault, st.Heating, st.HotWater = lo&1 != 0, lo&2 != 0, lo&4 != 0
+			switch {
+			case flame && !st.Flame:
+				o.flameFrom, o.burnDHW = now, st.HotWater
+			case flame && st.HotWater:
+				o.burnDHW = true
+			case !flame && st.Flame && !o.flameFrom.IsZero():
+				o.ends = append(o.ends, burnEnd{at: now, dur: now.Sub(o.flameFrom), heating: !o.burnDHW,
+					water: st.Water, setpoint: st.Setpoint})
+				if len(o.ends) > 16 {
+					o.ends = o.ends[1:]
+				}
+			}
+			st.Flame = flame
+		case 1:
+			st.Setpoint = f88(m.val)
+		case 17:
+			st.Modulation = f88(m.val)
+		case 18:
+			st.Pressure = f88(m.val)
+		case 25:
+			st.Water = f88(m.val)
+		case 26:
+			st.HotWaterT = f88(m.val)
+		case 27:
+			st.Outside = f88(m.val)
+		case 116:
+			st.Starts = uint64(m.val)
+		case 120:
+			st.BurnHours = uint64(m.val)
+		}
+	case m.src == 'T' && m.typ == otWrite && m.id == 1:
+		st.Thermostat = f88(m.val)
+	}
+}
+
+// runOTGW follows the OTGW's stream while the stick is up.
+func (d *Daemon) runOTGW() {
+	delay := 5 * time.Second
+	for {
+		host := d.devices.otgwHost()
+		if host != "" {
+			err := d.followOTGW(host)
+			log.Printf("otgw: %s: %v; again in %s", host, err, delay)
+			delay = min(delay*2, 5*time.Minute)
+		}
+		select {
+		case <-time.After(delay):
+		case <-d.conn.Done():
+			d.ot.mu.Lock()
+			was := d.ot.overriding
+			d.ot.overriding = false
+			d.ot.mu.Unlock()
+			if was && host != "" {
+				otgwCommand(host, "CS=0") // the thermostat takes over now
+			}
+			return
+		}
+		if host == "" {
+			delay = 30 * time.Second
+		}
+	}
+}
+
+func (d *Daemon) followOTGW(host string) error {
+	c, err := net.DialTimeout("tcp", net.JoinHostPort(host, fmt.Sprint(otgwStreamPort)), 10*time.Second)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	go func() {
+		<-d.conn.Done()
+		c.Close()
+	}()
+	o := &d.ot
+	o.mu.Lock()
+	first := o.st.Host == ""
+	o.st.Host, o.st.Connected = host, true
+	o.mu.Unlock()
+	if first {
+		log.Printf("otgw: following %s", host)
+	}
+	defer func() {
+		o.mu.Lock()
+		o.st.Connected = false
+		o.mu.Unlock()
+	}()
+	r := bufio.NewReader(c)
+	for {
+		c.SetReadDeadline(time.Now().Add(otgwSilence))
+		line, err := r.ReadString('\n')
+		if err != nil {
+			return err
+		}
+		if d.devices.otgwHost() != host {
+			return fmt.Errorf("gateway changed in the config")
+		}
+		now := time.Now()
+		o.mu.Lock()
+		for _, m := range parseOT(line) {
+			o.handle(m, now)
+		}
+		o.mu.Unlock()
+	}
+}
+
+var otgwHTTP = &http.Client{Timeout: 8 * time.Second}
+
+// otgwCommand sends a command to the gateway's PIC.
+func otgwCommand(host, cmd string) error {
+	body, _ := json.Marshal(map[string]string{"command": cmd})
+	resp, err := otgwHTTP.Post("http://"+host+"/api/v2/otgw/commands", "application/json", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusAccepted {
+		return fmt.Errorf("%s: %s", cmd, resp.Status)
+	}
+	return nil
+}
+
+// steerOTGW runs every boilerPoll: it adapts the flow temperature and sends
+// it (or heating off) to the gateway.
+func (d *Daemon) steerOTGW(now time.Time) {
+	host := d.devices.otgwHost()
+	if host == "" {
+		return
+	}
+	o := &d.ot
+	demand := d.Boiler().Demand
+	rooms := d.Rooms()
+
+	o.mu.Lock()
+	st := o.st
+	ends := o.ends
+	o.ends = nil
+	fresh := !st.Seen.IsZero() && now.Sub(st.Seen) < otgwStale
+	if !fresh {
+		was := o.overriding
+		o.overriding, o.st.Steering = false, false
+		o.mu.Unlock()
+		if was {
+			log.Printf("otgw: no messages from %s: the thermostat takes over", host)
+			otgwCommand(host, "CS=0")
+		}
+		return
+	}
+	asking := len(demand) > 0
+	prevTarget, prevCH := o.st.Target, o.st.CH
+	reason := ""
+	if o.history == nil {
+		o.history = make(map[string][]tempSample)
+	}
+	if asking && !o.period {
+		o.period, o.sp = true, waterStart
+		if o.lastGood != 0 {
+			o.sp = o.lastGood
+		}
+		o.history = make(map[string][]tempSample)
+		reason = "rooms ask"
+	}
+	if !asking && o.period {
+		o.period, o.lastGood = false, o.st.Target
+		reason = "no room asks"
+	}
+
+	ch, target := false, 0.0
+	if asking {
+		// Efficiency: overshoot up, steady modulation down.
+		for _, e := range ends {
+			if e.heating && e.water >= e.setpoint+overshoot {
+				o.sp += waterUp
+				reason = fmt.Sprintf("burn of %s ended at %.1f °C", e.dur.Round(time.Second), e.water)
+				if e.dur < shortBurn {
+					o.st.Pause = e.at.Add(burnPause)
+				}
+			}
+		}
+		// Comfort: the floor, and a step up for a room that doesn't warm.
+		deficit := 0.0
+		for _, r := range rooms {
+			if !contains(demand, r.Name) || r.Temperature == nil {
+				continue
+			}
+			deficit = math.Max(deficit, r.Target-*r.Temperature)
+			h := append(o.history[r.Name], tempSample{now, *r.Temperature})
+			for len(h) > 1 && now.Sub(h[1].at) >= stallAfter {
+				h = h[1:]
+			}
+			o.history[r.Name] = h
+			if now.Sub(h[0].at) >= stallAfter && *r.Temperature-h[0].t < stallRise &&
+				r.Target-*r.Temperature > 0.3 && now.Sub(o.lastBump) >= stallAfter {
+				o.sp += comfortStep
+				o.lastBump = now
+				reason = fmt.Sprintf("%s not warming (%.2f °C in %s)", r.Name, *r.Temperature-h[0].t, now.Sub(h[0].at).Round(time.Minute))
+			}
+		}
+		for name := range o.history {
+			if !contains(demand, name) {
+				delete(o.history, name)
+			}
+		}
+		// Down after the comfort step, which it mustn't undo.
+		if st.Flame && st.Heating && !st.HotWater && st.Modulation > modAboveMin &&
+			now.Sub(o.flameFrom) >= waterDownEvery && now.Sub(o.lastDown) >= waterDownEvery &&
+			now.Sub(o.lastBump) >= waterDownEvery { // comfort wins
+			o.sp -= waterDown
+			o.lastDown = now
+			reason = fmt.Sprintf("modulating at %.0f %%", st.Modulation)
+		}
+		o.sp = math.Min(math.Max(o.sp, waterMin), waterMax)
+		floor := comfortBase + comfortPerDegree*deficit
+		target = math.Round(math.Min(math.Max(o.sp, floor), waterMax))
+		if reason == "" && prevTarget != target {
+			if target > math.Round(o.sp) {
+				reason = fmt.Sprintf("%.1f °C below target", deficit)
+			} else {
+				reason = "rooms closer to target"
+			}
+		}
+		ch = now.After(o.st.Pause) || deficit >= urgentDeficit
+		switch {
+		case !ch && prevCH:
+			reason = "pause after a short burn"
+		case ch && !prevCH && reason == "":
+			reason = "pause over"
+		}
+	}
+	o.st.Target, o.st.CH, o.st.Steering = target, ch, true
+	if reason != "" {
+		o.st.Reason = reason
+	}
+	o.overriding = true
+	pause := o.st.Pause
+	o.mu.Unlock()
+
+	if target != prevTarget || ch != prevCH {
+		switch {
+		case !asking:
+			log.Printf("otgw: heating off (%s)", reason)
+		case !ch:
+			log.Printf("otgw: water %.0f °C, paused until %s (%s)", target, pause.Format("15:04:05"), reason)
+		default:
+			log.Printf("otgw: water %.0f °C (%s)", target, reason)
+		}
+	}
+	cs := target
+	if !ch {
+		cs = idleCS
+	}
+	chv := 0
+	if ch {
+		chv = 1
+	}
+	for _, cmd := range []string{fmt.Sprintf("CS=%.0f", cs), fmt.Sprintf("CH=%d", chv)} {
+		if err := otgwCommand(host, cmd); err != nil {
+			log.Printf("otgw: %v", err)
+			return
+		}
+	}
+}
+
+func contains(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// OTGW returns what we know from the gateway; nil without one.
+func (d *Daemon) OTGW() *OTGWStatus {
+	if d.devices.otgwHost() == "" {
+		return nil
+	}
+	d.ot.mu.Lock()
+	defer d.ot.mu.Unlock()
+	s := d.ot.st
+	return &s
+}

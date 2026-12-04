@@ -135,12 +135,18 @@ func TestNamesInEvents(t *testing.T) {
 		"from kitchen thermostat: report local temperature = 22.80 °C (LQI 65)",
 		"device joined: 0x3245 (60:83:da:ff:fe:23:b4:63), parent 0x0000",
 	}
-	for _, w := range want {
+	for i := 0; i < len(want); {
+		w := want[i]
 		select {
 		case e := <-ch:
+			if e.Dir == "out" {
+				// keepSwitches asks the kitchen knob, which has no model, for it
+				continue
+			}
 			if e.Decoded == nil || e.Decoded.String() != w {
 				t.Fatalf("got %v, want %s", e.Decoded, w)
 			}
+			i++
 		case <-time.After(2 * time.Second):
 			t.Fatalf("no event for %q", w)
 		}

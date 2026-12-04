@@ -36,19 +36,20 @@ func boilerGap(rooms int) float64 { return 1 }
 
 // BoilerStatus is the answer to GET /boiler.
 type BoilerStatus struct {
-	Gateway  string    `json:"gateway"`
-	Error    string    `json:"error,omitempty"` // the gateway's, if it doesn't answer
-	Seen     time.Time `json:"seen,omitzero"`   // last good reading
-	RoomTemp float64   `json:"room_temp"`       // the thermostat's
-	Setpoint float64   `json:"setpoint"`        // the thermostat's
-	Want     int       `json:"want"`            // what we set it to
-	FlowTemp float64   `json:"flow_temp"`
-	Pressure float64   `json:"pressure"`
-	Burning  bool      `json:"burning"`
-	Pumping  bool      `json:"pumping"`
-	Tapping  bool      `json:"tapping"` // hot water
-	Display  string    `json:"display"`
-	Demand   []string  `json:"demand,omitempty"` // rooms asking for heat
+	Gateway  string      `json:"gateway"`
+	Error    string      `json:"error,omitempty"` // the gateway's, if it doesn't answer
+	Seen     time.Time   `json:"seen,omitzero"`   // last good reading
+	RoomTemp float64     `json:"room_temp"`       // the thermostat's
+	Setpoint float64     `json:"setpoint"`        // the thermostat's
+	Want     int         `json:"want"`            // what we set it to
+	FlowTemp float64     `json:"flow_temp"`
+	Pressure float64     `json:"pressure"`
+	Burning  bool        `json:"burning"`
+	Pumping  bool        `json:"pumping"`
+	Tapping  bool        `json:"tapping"` // hot water
+	Display  string      `json:"display"`
+	Demand   []string    `json:"demand,omitempty"` // rooms asking for heat
+	OTGW     *OTGWStatus `json:"otgw,omitempty"`
 
 	// Counters since the daemon started, from the readings: seconds in
 	// each state (the state of a reading counts until the next one), and
@@ -109,6 +110,8 @@ func (d *Daemon) runBoiler() {
 		select {
 		case <-t.C:
 			d.readGateway()
+			d.decideHeat()
+			d.steerOTGW(time.Now())
 		case <-d.boiler.poke:
 		case <-d.conn.Done():
 			return
@@ -236,7 +239,10 @@ func (d *Daemon) decideHeat() {
 		return // without a good reading we can't do anything sensible
 	}
 	want := boilerIdle
-	if len(asking) > 0 {
+	if d.devices.otgwHost() != "" {
+		// The OTGW steers; the thermostat is the fallback should we stop.
+		want = otgwFallback
+	} else if len(asking) > 0 {
 		room := float64(b.heater.RoomTemp) + boilerGap(len(asking))
 		want = int(math.Ceil(room))
 		// While rooms ask, lower it only once clearly past the step, so it
@@ -275,8 +281,9 @@ func (d *Daemon) decideHeat() {
 // Boiler returns what we know about the boiler.
 func (d *Daemon) Boiler() BoilerStatus {
 	d.boiler.mu.Lock()
-	defer d.boiler.mu.Unlock()
 	s := d.boiler.status
+	d.boiler.mu.Unlock()
 	s.Demand = append([]string(nil), s.Demand...)
+	s.OTGW = d.OTGW()
 	return s
 }

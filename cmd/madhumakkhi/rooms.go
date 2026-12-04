@@ -84,7 +84,41 @@ func listRooms(ctx context.Context, socket string) error {
 	if b.Error != "" {
 		fmt.Println(p.c(p.red, b.Error))
 	}
+	if o := b.OTGW; o != nil {
+		fmt.Println(otgwLine(p, o))
+	}
 	return nil
+}
+
+func otgwLine(p palette, o *madhumakkhi.OTGWStatus) string {
+	if o.Seen.IsZero() {
+		return "otgw: " + p.c(p.red, "no messages from "+o.Host)
+	}
+	steer := p.c(p.gray, "not steering: the thermostat decides")
+	switch {
+	case o.Steering && o.Target == 0:
+		steer = "heating off"
+	case o.Steering && !o.CH:
+		steer = fmt.Sprintf("water %.0f °C, pause until %s", o.Target, o.Pause.Local().Format("15:04"))
+	case o.Steering:
+		steer = fmt.Sprintf("water %.0f °C", o.Target)
+	}
+	if o.Steering && o.Reason != "" {
+		steer += p.c(p.gray, " ("+o.Reason+")")
+	}
+	state := "off"
+	switch {
+	case o.Flame && o.HotWater:
+		state = p.c(p.red+p.bold, "🔥 hot water")
+	case o.Flame:
+		state = p.c(p.red+p.bold, "🔥 burning") + fmt.Sprintf(" at %.0f %%", o.Modulation)
+	}
+	s := fmt.Sprintf("otgw: %s; boiler %.0f °C, flow %.1f °C, %s, %.2f bar, %d starts; thermostat asks %.0f °C; %s",
+		steer, o.Setpoint, o.Water, state, o.Pressure, o.Starts, o.Thermostat, madhumakkhi.Ago(o.Seen, time.Now()))
+	if o.Fault {
+		s += p.c(p.red, "; FAULT")
+	}
+	return s
 }
 
 func setRoom(ctx context.Context, socket string, args []string) error {

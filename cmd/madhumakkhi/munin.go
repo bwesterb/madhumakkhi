@@ -250,8 +250,62 @@ func writeBoiler(w io.Writer, b madhumakkhi.BoilerStatus, config bool) {
 	if config {
 		fmt.Fprint(w, "graph_title Boiler: burner starts\ngraph_vlabel starts per hour\ngraph_category heating\ngraph_args --lower-limit 0\n")
 		fmt.Fprint(w, "starts.label starts\nstarts.type DERIVE\nstarts.min 0\nstarts.cdef starts,3600,*\n")
+		if b.OTGW != nil {
+			// The boiler's own counter: no reset when the daemon restarts.
+			fmt.Fprint(w, "boiler.label starts (boiler's counter)\nboiler.type DERIVE\nboiler.min 0\nboiler.cdef boiler,3600,*\n")
+		}
 	} else {
 		fmt.Fprintf(w, "starts.value %s\n", val(float64(b.Starts)))
+		if o := b.OTGW; o != nil {
+			fmt.Fprintf(w, "boiler.value %s\n", otgwVal(o, float64(o.Starts), o.Starts != 0))
+		}
+	}
+	writeOTGW(w, b.OTGW, config)
+}
+
+func otgwVal(o *madhumakkhi.OTGWStatus, f float64, ok bool) string {
+	if !ok || o.Seen.IsZero() || time.Since(o.Seen) > 2*time.Minute {
+		return "U"
+	}
+	return fmt.Sprintf("%.2f", f)
+}
+
+// writeOTGW graphs what the OpenTherm Gateway sees: temperatures and
+// modulation and pressure.
+func writeOTGW(w io.Writer, o *madhumakkhi.OTGWStatus, config bool) {
+	if o == nil {
+		return
+	}
+	fmt.Fprintln(w, "multigraph madhumakkhi_otgw_water")
+	if config {
+		fmt.Fprint(w, "graph_title Boiler: water temperatures\ngraph_vlabel °C\ngraph_category heating\n")
+		fmt.Fprint(w, "graph_info From the OpenTherm Gateway.\n")
+		for _, f := range [][2]string{{"flow", "flow"}, {"boiler", "setpoint the boiler got"},
+			{"target", "our setpoint"}, {"thermostat", "thermostat asks"}, {"dhw", "hot water"}, {"outside", "outside (boiler)"}} {
+			fmt.Fprintf(w, "%s.label %s\n", f[0], f[1])
+		}
+	} else {
+		fmt.Fprintf(w, "flow.value %s\nboiler.value %s\ntarget.value %s\nthermostat.value %s\ndhw.value %s\noutside.value %s\n",
+			otgwVal(o, o.Water, true), otgwVal(o, o.Setpoint, true), otgwVal(o, o.Target, o.Steering && o.CH),
+			otgwVal(o, o.Thermostat, true), otgwVal(o, o.HotWaterT, o.HotWaterT != 0), otgwVal(o, o.Outside, true))
+	}
+	fmt.Fprintln(w, "multigraph madhumakkhi_otgw_modulation")
+	if config {
+		fmt.Fprint(w, "graph_title Boiler: modulation\ngraph_vlabel %\ngraph_category heating\ngraph_args --lower-limit 0 --upper-limit 100\n")
+		fmt.Fprint(w, "modulation.label modulation\n")
+	} else {
+		mod := o.Modulation
+		if !o.Flame {
+			mod = 0
+		}
+		fmt.Fprintf(w, "modulation.value %s\n", otgwVal(o, mod, true))
+	}
+	fmt.Fprintln(w, "multigraph madhumakkhi_otgw_pressure")
+	if config {
+		fmt.Fprint(w, "graph_title Boiler: water pressure\ngraph_vlabel bar\ngraph_category heating\n")
+		fmt.Fprint(w, "pressure.label pressure\npressure.warning 1.0:2.5\npressure.critical 0.7:3\n")
+	} else {
+		fmt.Fprintf(w, "pressure.value %s\n", otgwVal(o, o.Pressure, o.Pressure != 0))
 	}
 }
 
