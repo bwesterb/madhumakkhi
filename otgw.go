@@ -210,7 +210,11 @@ func (d *Daemon) runOTGW() {
 	for {
 		host := d.devices.otgwHost()
 		if host != "" {
+			start := time.Now()
 			err := d.followOTGW(host)
+			if time.Since(start) > time.Minute {
+				delay = 5 * time.Second // it was connected: back off afresh
+			}
 			log.Printf("otgw: %s: %v; again in %s", host, err, delay)
 			delay = min(delay*2, 5*time.Minute)
 		}
