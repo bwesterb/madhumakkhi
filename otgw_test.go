@@ -158,11 +158,18 @@ room = "office"
 	office(1980)
 	step("CS=67 CH=1")
 	// Closer: the floor (53) is below the adaptive 57 again. The office
-	// doesn't warm for 15 minutes: up by 2.
+	// doesn't warm for 45 minutes: up by 2.
 	office(2120)
 	step("CS=57 CH=1")
-	now = now.Add(16 * time.Minute)
+	now = now.Add(46 * time.Minute)
 	office(2125)
+	step("CS=59 CH=1")
+	// Again 45 minutes without warming, but the boiler burns at its
+	// minimum with the water above the setpoint: no step up.
+	status(true, 0)
+	water(60)
+	now = now.Add(46 * time.Minute)
+	office(2128)
 	step("CS=59 CH=1")
 	// The gateway goes silent: back to the thermostat, once.
 	silent = true

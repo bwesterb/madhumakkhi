@@ -55,10 +55,12 @@ const (
 
 	comfortBase      = 45.0 // °C floor at no deficit,
 	comfortPerDegree = 10.0 // plus this per °C the coldest asking room is below target
-	stallAfter       = 15 * time.Minute
-	stallRise        = 0.1 // °C an asking room should rise in stallAfter
-	comfortStep      = 2.0
-	urgentDeficit    = 1.0 // °C below target: no pause after short burns
+	// Sensors report in steps of 0.1–0.2 °C, so a slowly warming room can
+	// show no rise for a while: judge over a long window.
+	stallAfter    = 45 * time.Minute
+	stallRise     = 0.1 // °C an asking room should rise in stallAfter
+	comfortStep   = 2.0
+	urgentDeficit = 1.0 // °C below target: no pause after short burns
 )
 
 // OTGWStatus is what we know from the OpenTherm Gateway, in GET /boiler.
@@ -351,7 +353,11 @@ func (d *Daemon) steerOTGW(now time.Time) {
 				}
 			}
 		}
-		// Comfort: the floor, and a step up for a room that doesn't warm.
+		// Comfort: the floor, and a step up for a room that doesn't warm,
+		// but not while the boiler burns at its minimum with the water at
+		// or above the setpoint: it can't give more then, and a higher
+		// setpoint changes nothing.
+		atMinimum := st.Flame && st.Modulation <= modAboveMin && st.Water >= o.st.Target-1
 		deficit := 0.0
 		for _, r := range rooms {
 			if !contains(demand, r.Name) || r.Temperature == nil {
@@ -364,7 +370,7 @@ func (d *Daemon) steerOTGW(now time.Time) {
 			}
 			o.history[r.Name] = h
 			if now.Sub(h[0].at) >= stallAfter && *r.Temperature-h[0].t < stallRise &&
-				r.Target-*r.Temperature > 0.3 && now.Sub(o.lastBump) >= stallAfter {
+				r.Target-*r.Temperature > 0.3 && now.Sub(o.lastBump) >= stallAfter && !atMinimum {
 				o.sp += comfortStep
 				o.lastBump = now
 				reason = fmt.Sprintf("%s not warming (%.2f °C in %s)", r.Name, *r.Temperature-h[0].t, now.Sub(h[0].at).Round(time.Minute))
