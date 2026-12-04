@@ -257,7 +257,11 @@ func writeBoiler(w io.Writer, b madhumakkhi.BoilerStatus, config bool) {
 	} else {
 		fmt.Fprintf(w, "starts.value %s\n", val(float64(b.Starts)))
 		if o := b.OTGW; o != nil {
-			fmt.Fprintf(w, "boiler.value %s\n", otgwVal(o, float64(o.Starts), o.Starts != 0))
+			v := "U" // not 0 before the first reading: that would look like 59000 starts
+			if o.Starts != 0 && otgwVal(o, 0, true) != "U" {
+				v = fmt.Sprint(o.Starts) // DERIVE: an integer
+			}
+			fmt.Fprintf(w, "boiler.value %s\n", v)
 		}
 	}
 	writeOTGW(w, b.OTGW, config)
