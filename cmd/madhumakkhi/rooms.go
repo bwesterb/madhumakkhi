@@ -67,58 +67,119 @@ func listRooms(ctx context.Context, socket string) error {
 		return err
 	}
 	fmt.Println()
-	if b.Seen.IsZero() {
-		fmt.Printf("boiler: %s\n", p.c(p.red, b.Error))
-		return nil
-	}
-	demand := "no room asks for heat"
-	if len(b.Demand) > 0 {
-		demand = "heat for " + strings.Join(b.Demand, ", ")
-	}
-	burner := "off"
-	if b.Burning {
-		burner = p.c(p.red+p.bold, "🔥 burning")
-	}
-	fmt.Printf("boiler: %s; thermostat %.1f °C at %.2f °C (we want %d); flow %.1f °C, %s, %.2f bar; %s\n",
-		demand, b.Setpoint, b.RoomTemp, b.Want, b.FlowTemp, burner, b.Pressure, madhumakkhi.Ago(b.Seen, time.Now()))
-	if b.Error != "" {
-		fmt.Println(p.c(p.red, b.Error))
-	}
-	if o := b.OTGW; o != nil {
-		fmt.Println(otgwLine(p, o))
-	}
+	printBoiler(p, b, time.Now())
 	return nil
 }
 
-func otgwLine(p palette, o *madhumakkhi.OTGWStatus) string {
-	if o.Seen.IsZero() {
-		return "otgw: " + p.c(p.red, "no messages from "+o.Host)
+// printBoiler shows the boiler as labelled lines: its state, what we ask,
+// the thermostat (the fallback), and the readings' ages.
+func printBoiler(p palette, b madhumakkhi.BoilerStatus, now time.Time) {
+	o := b.OTGW
+	if o != nil && o.Seen.IsZero() {
+		o = nil
 	}
-	steer := p.c(p.gray, "not steering: the thermostat decides")
+	line := func(label, text string) { fmt.Printf("%s %s\n", p.c(p.bold, fmt.Sprintf("%-10s", label)), text) }
+	gray := func(s string) string { return p.c(p.gray, s) }
+
+	// State: burner and pump, and what the boiler's display says.
+	flame, hotWater := b.Burning, b.Tapping
+	if o != nil {
+		flame, hotWater = o.Flame, o.HotWater
+	}
+	var state []string
 	switch {
-	case o.Steering && o.Target == 0:
-		steer = "heating off"
-	case o.Steering && !o.CH:
-		steer = fmt.Sprintf("water %.0f °C, pause until %s", o.Target, o.Pause.Local().Format("15:04"))
-	case o.Steering:
-		steer = fmt.Sprintf("water %.0f °C", o.Target)
+	case flame && hotWater:
+		state = append(state, p.c(p.red+p.bold, "🔥 hot water"))
+	case flame && o != nil:
+		state = append(state, p.c(p.red+p.bold, "🔥 burning")+fmt.Sprintf(" at %.0f %%", o.Modulation))
+	case flame:
+		state = append(state, p.c(p.red+p.bold, "🔥 burning"))
+	default:
+		state = append(state, "burner off")
 	}
-	if o.Steering && o.Reason != "" {
-		steer += p.c(p.gray, " ("+o.Reason+")")
+	if !b.Seen.IsZero() {
+		if b.Pumping {
+			state = append(state, p.c(p.cyan, "pump on"))
+		} else {
+			state = append(state, "pump off")
+		}
 	}
-	state := "off"
-	switch {
-	case o.Flame && o.HotWater:
-		state = p.c(p.red+p.bold, "🔥 hot water")
-	case o.Flame:
-		state = p.c(p.red+p.bold, "🔥 burning") + fmt.Sprintf(" at %.0f %%", o.Modulation)
+	if o != nil && o.Fault {
+		state = append(state, p.c(p.red, "FAULT"))
 	}
-	s := fmt.Sprintf("otgw: %s; boiler %.0f °C, flow %.1f °C, %s, %.2f bar, %d starts; thermostat asks %.0f °C; %s",
-		steer, o.Setpoint, o.Water, state, o.Pressure, o.Starts, o.Thermostat, madhumakkhi.Ago(o.Seen, time.Now()))
-	if o.Fault {
-		s += p.c(p.red, "; FAULT")
+	st := strings.Join(state, ", ")
+	if b.Display != "" && !b.Seen.IsZero() {
+		st += gray(" (" + b.Display + ")")
 	}
-	return s
+	line("boiler", st)
+
+	// Water.
+	if o != nil {
+		w := fmt.Sprintf("flow %.1f °C", o.Water)
+		switch {
+		case !o.Steering:
+			w += gray(fmt.Sprintf(", boiler got %.0f °C from the thermostat (we don't steer)", o.Setpoint))
+		case o.Target == 0:
+			w += ", heating off"
+		case !o.CH:
+			w += fmt.Sprintf(", paused until %s (pumping only)", o.Pause.Local().Format("15:04"))
+		default:
+			w += fmt.Sprintf(", we ask %.0f °C", o.Target)
+		}
+		if o.Steering && o.Reason != "" {
+			w += gray(" (last change: " + o.Reason + ")")
+		}
+		line("water", w)
+		if o.HotWaterT != 0 {
+			line("hot water", fmt.Sprintf("%.1f °C", o.HotWaterT))
+		}
+	} else if !b.Seen.IsZero() {
+		line("water", fmt.Sprintf("flow %.1f °C", b.FlowTemp))
+	}
+	pressure := b.Pressure
+	if o != nil && o.Pressure != 0 {
+		pressure = o.Pressure
+	}
+	if pressure != 0 {
+		pr := fmt.Sprintf("%.2f bar", pressure)
+		if o != nil && o.Starts != 0 {
+			pr += gray(fmt.Sprintf(", %d burner starts", o.Starts))
+		}
+		line("pressure", pr)
+	}
+
+	// Rooms and the thermostat.
+	demand := gray("no room asks")
+	if len(b.Demand) > 0 {
+		demand = strings.Join(b.Demand, ", ")
+	}
+	line("heat for", demand)
+	if !b.Seen.IsZero() {
+		t := fmt.Sprintf("%.1f °C at %.2f °C", b.Setpoint, b.RoomTemp)
+		if o != nil && o.Steering {
+			t += gray(fmt.Sprintf(" (fallback; we set %d)", b.Want))
+		} else {
+			t += gray(fmt.Sprintf(" (we set %d)", b.Want))
+		}
+		line("thermostat", t)
+	}
+
+	// Sources.
+	var seen []string
+	if !b.Seen.IsZero() {
+		seen = append(seen, "LAN2RF "+madhumakkhi.Ago(b.Seen, now))
+	}
+	if b.OTGW != nil {
+		if b.OTGW.Seen.IsZero() {
+			seen = append(seen, p.c(p.red, "OTGW: no messages"))
+		} else {
+			seen = append(seen, "OTGW "+madhumakkhi.Ago(b.OTGW.Seen, now))
+		}
+	}
+	line("read", gray(strings.Join(seen, ", ")))
+	if b.Error != "" {
+		line("error", p.c(p.red, b.Error))
+	}
 }
 
 func setRoom(ctx context.Context, socket string, args []string) error {
