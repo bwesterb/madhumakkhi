@@ -150,6 +150,18 @@ room = "guest"
 	if len(d.rooms.boosted) != 0 {
 		t.Fatalf("still boosted: %v", d.rooms.boosted)
 	}
+	// The gateway loses the thermostat: 0x7fff. Nothing is sent meanwhile.
+	gw.mu.Lock()
+	gw.room, gw.setpoint = 0x7fff, 0x7fff
+	gw.mu.Unlock()
+	step(24, 25, 24, 15)
+	if d.Boiler().Error == "" {
+		t.Fatal("no error for 327.67 °C")
+	}
+	gw.mu.Lock()
+	gw.room, gw.setpoint = 2270, 1500
+	gw.mu.Unlock()
+	step(24, 25, 24, 15)
 	// The clock program puts it at 22: corrected after boilerFix.
 	gw.mu.Lock()
 	gw.setpoint = 2200

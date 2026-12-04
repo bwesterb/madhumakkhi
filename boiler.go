@@ -148,6 +148,11 @@ func (d *Daemon) readGateway() {
 	if err == nil && h.Pressure < 0.1 && h.RoomTemp < 1 {
 		err = fmt.Errorf("implausible reading (rebooting?)")
 	}
+	// Without word from the thermostat it reports 327.67 (0x7fff) for its
+	// temperature and setpoint: we can't steer then.
+	if err == nil && (h.RoomTemp > 100 || h.Setpoint > 100) {
+		err = fmt.Errorf("no thermostat readings (%.2f °C, setpoint %.2f °C)", h.RoomTemp, h.Setpoint)
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err != nil {
