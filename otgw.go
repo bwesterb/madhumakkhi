@@ -52,6 +52,10 @@ const (
 	shortBurn          = 10 * time.Minute
 	burnPause          = 10 * time.Minute // after a short burn, from its end
 	idleCS             = 10               // °C: CS while no room asks (with CH=0)
+	// °C: CS in a pause, with CH=1: the boiler keeps pumping the hot water
+	// round (with CH=0 its pump stops a few minutes after the burner), and
+	// the water won't cool to this within a pause.
+	pauseCS = 20
 
 	comfortBase      = 45.0 // °C floor at no deficit,
 	comfortPerDegree = 10.0 // plus this per °C the coldest asking room is below target
@@ -84,7 +88,7 @@ type OTGWStatus struct {
 	// Our steering.
 	Steering bool      `json:"steering"`
 	Target   float64   `json:"target,omitempty"` // °C we ask (CS)
-	CH       bool      `json:"ch"`               // heating enabled by us
+	CH       bool      `json:"ch"`               // burning allowed (not in a pause, when we pump only)
 	Pause    time.Time `json:"pause,omitzero"`   // no burn before
 	Reason   string    `json:"reason,omitempty"` // of the last change
 }
@@ -98,11 +102,12 @@ type burnEnd struct {
 }
 
 type otgw struct {
-	mu        sync.Mutex
-	st        OTGWStatus
-	flameFrom time.Time
-	burnDHW   bool
-	ends      []burnEnd
+	mu         sync.Mutex
+	st         OTGWStatus
+	flameFrom  time.Time // zero: no burn, or one we didn't see start
+	statusSeen bool
+	burnDHW    bool
+	ends       []burnEnd
 
 	// steering
 	period     bool    // rooms ask
@@ -172,6 +177,10 @@ func (o *otgw) handle(m otMessage, now time.Time) {
 			flame := lo&8 != 0
 			st.Fault, st.Heating, st.HotWater = lo&1 != 0, lo&2 != 0, lo&4 != 0
 			switch {
+			case !o.statusSeen:
+				// The first status since we started: a burn already going
+				// has an unknown start, so its end doesn't count.
+				o.statusSeen = true
 			case flame && !st.Flame:
 				o.flameFrom, o.burnDHW = now, st.HotWater
 			case flame && st.HotWater:
@@ -425,13 +434,12 @@ func (d *Daemon) steerOTGW(now time.Time) {
 			log.Printf("otgw: water %.0f °C (%s)", target, reason)
 		}
 	}
-	cs := target
-	if !ch {
-		cs = idleCS
-	}
-	chv := 0
-	if ch {
-		chv = 1
+	cs, chv := target, 1
+	switch {
+	case !asking:
+		cs, chv = idleCS, 0
+	case !ch:
+		cs = pauseCS
 	}
 	for _, cmd := range []string{fmt.Sprintf("CS=%.0f", cs), fmt.Sprintf("CH=%d", chv)} {
 		if err := otgwCommand(host, cmd); err != nil {

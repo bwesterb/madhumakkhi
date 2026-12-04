@@ -133,12 +133,12 @@ room = "office"
 	now = now.Add(8 * time.Minute)
 	water(58)
 	status(false, 0)
-	step("CS=10 CH=0")
+	step("CS=20 CH=1") // paused: pumping, not burning
 	if o := d.OTGW(); o.Target != 58 || o.CH {
 		t.Fatalf("%+v", o)
 	}
 	now = now.Add(5 * time.Minute)
-	step("CS=10 CH=0")
+	step("CS=20 CH=1")
 	now = now.Add(6 * time.Minute)
 	step("CS=58 CH=1")
 	// A steady burn modulating at 30 %: down by one after 5 minutes, and
@@ -176,4 +176,33 @@ room = "office"
 	now = now.Add(3 * time.Minute)
 	step("CS=0")
 	step("")
+}
+
+// A burn going when we start has no known start: its end counts neither
+// as short nor as overshoot.
+func TestOTGWBurnBeforeStart(t *testing.T) {
+	var o otgw
+	now := time.Date(2026, 12, 4, 22, 7, 0, 0, time.UTC)
+	feed := func(lines ...string) {
+		for _, l := range lines {
+			for _, m := range parseOT(l) {
+				o.handle(m, now)
+			}
+		}
+	}
+	feed("B5001" + "3700") // setpoint 55
+	feed("B4019" + "3F00") // water 63
+	feed("B4000030A")      // flame on: the first status we see
+	now = now.Add(30 * time.Second)
+	feed("B40000302") // flame off
+	if len(o.ends) != 0 {
+		t.Fatalf("ends %+v", o.ends)
+	}
+	// The next burn counts.
+	feed("B4000030A")
+	now = now.Add(2 * time.Minute)
+	feed("B40000302")
+	if len(o.ends) != 1 || o.ends[0].dur != 2*time.Minute || !o.ends[0].heating {
+		t.Fatalf("ends %+v", o.ends)
+	}
 }
