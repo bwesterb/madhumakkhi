@@ -234,3 +234,32 @@ func TestOTGWBurnBeforeStart(t *testing.T) {
 		t.Fatalf("ends %+v", o.ends)
 	}
 }
+
+// A heating burn that ends with a moment of hot water stays a heating burn;
+// one that is mostly hot water is hot water.
+func TestOTGWBurnKind(t *testing.T) {
+	var o otgw
+	now := time.Date(2026, 12, 5, 11, 18, 0, 0, time.UTC)
+	feed := func(d time.Duration, l string) {
+		now = now.Add(d)
+		for _, m := range parseOT(l) {
+			o.handle(m, now)
+		}
+	}
+	feed(0, "B40000302") // first status: off
+	feed(time.Second, "BC000030A")
+	for i := 0; i < 6; i++ {
+		feed(30*time.Second, "BC000030A")
+	}
+	feed(time.Second, "BC000030C") // hot water for a second
+	feed(time.Second, "B40000304")
+	feed(time.Second, "B40000302")
+	feed(time.Second, "BC000030C") // a hot-water burn
+	for i := 0; i < 4; i++ {
+		feed(30*time.Second, "BC000030C")
+	}
+	feed(time.Second, "B40000302")
+	if len(o.ends) != 2 || !o.ends[0].heating || o.ends[1].heating {
+		t.Fatalf("ends %+v", o.ends)
+	}
+}

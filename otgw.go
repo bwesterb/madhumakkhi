@@ -114,7 +114,8 @@ type otgw struct {
 	st         OTGWStatus
 	flameFrom  time.Time // zero: no burn, or one we didn't see start
 	statusSeen bool
-	burnDHW    bool
+	dhwTime    time.Duration // of the current burn, with the hot-water bit
+	lastStatus time.Time
 	ends       []burnEnd
 
 	// steering
@@ -192,11 +193,17 @@ func (o *otgw) handle(m otMessage, now time.Time) {
 				// has an unknown start, so its end doesn't count.
 				o.statusSeen = true
 			case flame && !st.Flame:
-				o.flameFrom, o.burnDHW = now, st.HotWater
-			case flame && st.HotWater:
-				o.burnDHW = true
+				o.flameFrom, o.dhwTime, o.lastStatus = now, 0, now
+			case flame:
+				// Time with the hot-water bit set counts for hot water: a
+				// heating burn can end with a second of it.
+				if st.HotWater {
+					o.dhwTime += now.Sub(o.lastStatus)
+				}
+				o.lastStatus = now
 			case !flame && st.Flame && !o.flameFrom.IsZero():
-				o.ends = append(o.ends, burnEnd{at: now, dur: now.Sub(o.flameFrom), heating: !o.burnDHW,
+				dur := now.Sub(o.flameFrom)
+				o.ends = append(o.ends, burnEnd{at: now, dur: dur, heating: o.dhwTime < dur/2,
 					water: st.Water, setpoint: st.Setpoint})
 				if len(o.ends) > 16 {
 					o.ends = o.ends[1:]
