@@ -264,7 +264,7 @@ func writeBoiler(w io.Writer, b madhumakkhi.BoilerStatus, config bool) {
 			fmt.Fprintf(w, "boiler.value %s\n", v)
 		}
 	}
-	writeOTGW(w, b.OTGW, val(b.PumpSeconds), config)
+	writeOTGW(w, b.OTGW, val(b.PumpSeconds), val(b.BurnSeconds), config)
 }
 
 func otgwVal(o *madhumakkhi.OTGWStatus, f float64, ok bool) string {
@@ -278,8 +278,9 @@ func otgwVal(o *madhumakkhi.OTGWStatus, f float64, ok bool) string {
 // modulation and pressure.
 //
 // OpenTherm has no pump bit: the share of time pumping, in the modulation
-// graph, comes from the LAN2RF's readings (pump, DERIVE of its seconds).
-func writeOTGW(w io.Writer, o *madhumakkhi.OTGWStatus, pump string, config bool) {
+// graph, comes from the LAN2RF's readings (pump and burn, DERIVE of their
+// seconds).
+func writeOTGW(w io.Writer, o *madhumakkhi.OTGWStatus, pump, burn string, config bool) {
 	if o == nil {
 		return
 	}
@@ -299,12 +300,13 @@ func writeOTGW(w io.Writer, o *madhumakkhi.OTGWStatus, pump string, config bool)
 	fmt.Fprintln(w, "multigraph madhumakkhi_otgw_modulation")
 	if config {
 		fmt.Fprint(w, "graph_title Boiler: modulation\ngraph_vlabel %\ngraph_category heating\ngraph_args --lower-limit 0 --upper-limit 100\n")
-		fmt.Fprint(w, "graph_info Modulation as sampled every 5 minutes (0 also at the lowest flame); pumping as the share of time the pump ran, from the LAN2RF.\n")
-		fmt.Fprint(w, "graph_order pumping modulation\n")
+		fmt.Fprint(w, "graph_info Modulation as sampled every 5 minutes (0 also at the lowest flame); pumping and burning as the share of time the pump and burner ran (hot water included), from the LAN2RF.\n")
+		fmt.Fprint(w, "graph_order pumping burning modulation\n")
 		fmt.Fprint(w, "pumping.label pumping (share of time)\npumping.type DERIVE\npumping.min 0\npumping.cdef pumping,100,*\npumping.draw AREA\npumping.colour c6dbef\n")
+		fmt.Fprint(w, "burning.label burning (share of time)\nburning.type DERIVE\nburning.min 0\nburning.cdef burning,100,*\nburning.draw AREA\nburning.colour ffb366\n")
 		fmt.Fprint(w, "modulation.label modulation\nmodulation.draw LINE2\nmodulation.colour cc0000\n")
 	} else {
-		fmt.Fprintf(w, "pumping.value %s\n", pump)
+		fmt.Fprintf(w, "pumping.value %s\nburning.value %s\n", pump, burn)
 		mod := o.Modulation
 		if !o.Flame {
 			mod = 0

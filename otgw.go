@@ -10,6 +10,8 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sync"
 	"time"
@@ -45,13 +47,19 @@ const (
 	waterMin, waterMax = 40.0, 75.0 // °C
 	waterStart         = 55.0
 	waterUp            = 3.0 // after a burn the water ended above the setpoint
-	overshoot          = 2.0 // °C above the setpoint at which a burn's end counts as overshoot
-	waterDown          = 1.0
-	waterDownEvery     = 5 * time.Minute
-	modAboveMin        = 10.0 // %: modulating above the minimum
-	shortBurn          = 10 * time.Minute
-	burnPause          = 10 * time.Minute // after a short burn, from its end
-	idleCS             = 10               // °C: CS while no room asks (with CH=0)
+	// °C relative to the setpoint from which a burn's end counts as
+	// overshoot: this boiler stops at about 1 °C above it, and the flow
+	// temperature we see lags.
+	overshoot = -1.0
+	// A burn ending this soon after we lowered the setpoint ended because
+	// of that: it doesn't count.
+	afterLower     = 2 * time.Minute
+	waterDown      = 1.0
+	waterDownEvery = 5 * time.Minute
+	modAboveMin    = 10.0 // %: modulating above the minimum
+	shortBurn      = 10 * time.Minute
+	burnPause      = 10 * time.Minute // after a short burn, from its end
+	idleCS         = 10               // °C: CS while no room asks (with CH=0)
 	// °C: CS in a pause, with CH=1: the boiler keeps pumping the hot water
 	// round (with CH=0 its pump stops a few minutes after the burner), and
 	// the water won't cool to this within a pause.
@@ -115,6 +123,8 @@ type otgw struct {
 	lastGood   float64
 	lastDown   time.Time
 	lastBump   time.Time
+	lastLower  time.Time               // we lowered the setpoint
+	statePath  string                  // where lastGood is kept across restarts
 	history    map[string][]tempSample // asking rooms' temperatures
 	overriding bool
 }
@@ -217,6 +227,9 @@ func (o *otgw) handle(m otMessage, now time.Time) {
 
 // runOTGW follows the OTGW's stream while the stick is up.
 func (d *Daemon) runOTGW() {
+	if d.RoomsPath != "" {
+		d.ot.loadState(filepath.Join(filepath.Dir(d.RoomsPath), "otgw.json"))
+	}
 	delay := 5 * time.Second
 	for {
 		host := d.devices.otgwHost()
@@ -346,7 +359,7 @@ func (d *Daemon) steerOTGW(now time.Time) {
 		reason = "rooms ask"
 	}
 	if !asking && o.period {
-		o.period, o.lastGood = false, o.st.Target
+		o.period = false
 		reason = "no room asks"
 	}
 
@@ -354,8 +367,10 @@ func (d *Daemon) steerOTGW(now time.Time) {
 	if asking {
 		// Efficiency: overshoot up, steady modulation down.
 		for _, e := range ends {
-			if e.heating && e.water >= e.setpoint+overshoot {
-				o.sp += waterUp
+			if e.heating && e.water >= e.setpoint+overshoot &&
+				(o.lastLower.IsZero() || e.at.Sub(o.lastLower) >= afterLower) {
+				// From what we asked: the comfort floor may be above sp.
+				o.sp = math.Max(o.sp, prevTarget) + waterUp
 				reason = fmt.Sprintf("burn of %s ended at %.1f °C", e.dur.Round(time.Second), e.water)
 				if e.dur < shortBurn {
 					o.st.Pause = e.at.Add(burnPause)
@@ -416,6 +431,13 @@ func (d *Daemon) steerOTGW(now time.Time) {
 			reason = "pause over"
 		}
 	}
+	if asking && prevTarget != 0 && target < prevTarget {
+		o.lastLower = now
+	}
+	if asking && target != prevTarget {
+		o.lastGood = target
+		o.saveLocked()
+	}
 	o.st.Target, o.st.CH, o.st.Steering = target, ch, true
 	if reason != "" {
 		o.st.Reason = reason
@@ -467,4 +489,44 @@ func (d *Daemon) OTGW() *OTGWStatus {
 	defer d.ot.mu.Unlock()
 	s := d.ot.st
 	return &s
+}
+
+// loadState reads the setpoint the last heating period ended at (or was
+// at), so a restart doesn't start over at waterStart.
+func (o *otgw) loadState(path string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.statePath = path
+	if path == "" {
+		return
+	}
+	buf, err := os.ReadFile(path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			log.Printf("otgw: %v", err)
+		}
+		return
+	}
+	var f struct {
+		LastWater float64 `json:"last_water"`
+	}
+	if err := json.Unmarshal(buf, &f); err != nil {
+		log.Printf("otgw: %s: %v", path, err)
+		return
+	}
+	if f.LastWater >= waterMin && f.LastWater <= waterMax {
+		o.lastGood = f.LastWater
+	}
+}
+
+func (o *otgw) saveLocked() {
+	if o.statePath == "" {
+		return
+	}
+	buf, _ := json.Marshal(struct {
+		LastWater float64 `json:"last_water"`
+	}{o.lastGood})
+	if err := writeFileAtomic(o.statePath, append(buf, '\n'), 0o600); err != nil {
+		log.Printf("otgw: saving %s: %v", o.statePath, err)
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -72,6 +73,8 @@ room = "office"
 `))
 	d.rooms.init()
 	d.rooms.targets["office"] = &roomTarget{Target: 2200}
+	statePath := filepath.Join(t.TempDir(), "otgw.json")
+	d.ot.loadState(statePath)
 	office := func(centi int64) {
 		d.live.update(&ZCLMessage{Peer: 0x1002, Endpoint: 1, Cluster: clusterTemperature,
 			Header: zcl.Header{Command: zcl.ReportAttributes},
@@ -171,6 +174,31 @@ room = "office"
 	now = now.Add(46 * time.Minute)
 	office(2128)
 	step("CS=59 CH=1")
+	// Far below target, the comfort floor (65) rules; a burn that ends at
+	// the setpoint raises from what we asked, not from the adaptive 59.
+	office(2000)
+	d.ot.lastBump = now // keep the not-warming rule out of this
+	step("CS=65 CH=1")
+	setpoint(65)
+	water(65.5)
+	status(false, 0)
+	step("CS=68 CH=1")
+	// Modulating: down to 67. A burn ending right after that ended because
+	// we lowered: it doesn't count.
+	status(true, 30)
+	now = now.Add(6 * time.Minute)
+	step("CS=67 CH=1")
+	now = now.Add(time.Minute)
+	setpoint(67)
+	water(68)
+	status(false, 0)
+	step("CS=67 CH=1")
+	// The last setpoint is kept for a restart.
+	var o2 otgw
+	o2.loadState(statePath)
+	if o2.lastGood != 67 {
+		t.Fatalf("kept %v", o2.lastGood)
+	}
 	// The gateway goes silent: back to the thermostat, once.
 	silent = true
 	now = now.Add(3 * time.Minute)
