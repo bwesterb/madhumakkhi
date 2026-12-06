@@ -94,6 +94,8 @@ type Room struct {
 type RoomRequest struct {
 	Target *float64 `json:"target,omitempty"` // °C, rounded to half degrees
 	Off    *bool    `json:"off,omitempty"`
+	// Who asks, for the log: "homekit ADDR" or "api" (set by the daemon).
+	Source string `json:"-"`
 }
 
 type roomTarget struct {
@@ -459,12 +461,12 @@ func (d *Daemon) SetRoom(name string, req RoomRequest) error {
 		}
 		if int16(centi) != t.Target {
 			t.Target = int16(centi)
-			log.Printf("rooms: %s target %s °C", name, degrees(t.Target))
+			log.Printf("rooms: %s target %s °C%s", name, degrees(t.Target), sourceNote(req.Source))
 		}
 	}
 	if req.Off != nil && *req.Off != t.Off {
 		t.Off = *req.Off
-		log.Printf("rooms: %s %s", name, modeName(t.Off))
+		log.Printf("rooms: %s %s%s", name, modeName(t.Off), sourceNote(req.Source))
 	}
 	d.rooms.saveLocked()
 	d.rooms.mu.Unlock()
@@ -521,4 +523,11 @@ func (d *Daemon) Rooms() []Room {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+func sourceNote(src string) string {
+	if src == "" {
+		return ""
+	}
+	return " (" + src + ")"
 }

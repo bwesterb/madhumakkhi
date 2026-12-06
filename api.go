@@ -188,6 +188,7 @@ func (d *Daemon) handleSetRoom(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
+	req.Source = "api"
 	if err := d.SetRoom(r.PathValue("name"), req); err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return

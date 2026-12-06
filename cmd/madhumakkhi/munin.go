@@ -253,6 +253,8 @@ func writeBoiler(w io.Writer, b madhumakkhi.BoilerStatus, config bool) {
 		if b.OTGW != nil {
 			// The boiler's own counter: no reset when the daemon restarts.
 			fmt.Fprint(w, "boiler.label starts (boiler's counter)\nboiler.type DERIVE\nboiler.min 0\nboiler.cdef boiler,3600,*\n")
+			fmt.Fprint(w, "heating.label heating burns (OTGW)\nheating.type DERIVE\nheating.min 0\nheating.cdef heating,3600,*\n")
+			fmt.Fprint(w, "hotwater.label hot-water burns (OTGW)\nhotwater.type DERIVE\nhotwater.min 0\nhotwater.cdef hotwater,3600,*\n")
 		}
 	} else {
 		fmt.Fprintf(w, "starts.value %s\n", val(float64(b.Starts)))
@@ -262,6 +264,11 @@ func writeBoiler(w io.Writer, b madhumakkhi.BoilerStatus, config bool) {
 				v = fmt.Sprint(o.Starts) // DERIVE: an integer
 			}
 			fmt.Fprintf(w, "boiler.value %s\n", v)
+			hv, wv := "U", "U"
+			if otgwVal(o, 0, true) != "U" {
+				hv, wv = fmt.Sprint(o.HeatingBurns), fmt.Sprint(o.HotWaterBurns)
+			}
+			fmt.Fprintf(w, "heating.value %s\nhotwater.value %s\n", hv, wv)
 		}
 	}
 	writeOTGW(w, b.OTGW, val(b.PumpSeconds), val(b.BurnSeconds), config)

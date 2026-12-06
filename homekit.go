@@ -4,6 +4,8 @@ import (
 	"context"
 	"hash/fnv"
 	"log"
+	"net"
+	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -122,15 +124,23 @@ func (d *Daemon) homekitAccessories() (*accessory.A, []*accessory.A, []*hkRoom, 
 			th.TargetTemperature.SetStepValue(0.5)
 			th.TargetHeatingCoolingState.ValidVals = []int{characteristic.TargetHeatingCoolingStateOff, characteristic.TargetHeatingCoolingStateHeat}
 			th.CurrentHeatingCoolingState.ValidVals = []int{characteristic.CurrentHeatingCoolingStateOff, characteristic.CurrentHeatingCoolingStateHeat}
-			th.TargetTemperature.OnValueRemoteUpdate(func(v float64) {
+			th.TargetTemperature.OnCValueUpdate(func(_ *characteristic.C, nv, _ interface{}, req *http.Request) {
+				v, ok := nv.(float64)
+				if req == nil || !ok {
+					return // our own update
+				}
 				on := false
-				if err := d.SetRoom(name, RoomRequest{Target: &v, Off: &on}); err != nil {
+				if err := d.SetRoom(name, RoomRequest{Target: &v, Off: &on, Source: homekitSource(req)}); err != nil {
 					log.Printf("homekit: %s: %v", name, err)
 				}
 			})
-			th.TargetHeatingCoolingState.OnValueRemoteUpdate(func(v int) {
+			th.TargetHeatingCoolingState.OnCValueUpdate(func(_ *characteristic.C, nv, _ interface{}, req *http.Request) {
+				v, ok := nv.(int)
+				if req == nil || !ok {
+					return
+				}
 				off := v == characteristic.TargetHeatingCoolingStateOff
-				if err := d.SetRoom(name, RoomRequest{Off: &off}); err != nil {
+				if err := d.SetRoom(name, RoomRequest{Off: &off, Source: homekitSource(req)}); err != nil {
 					log.Printf("homekit: %s: %v", name, err)
 				}
 			})
@@ -264,4 +274,14 @@ func (d *Daemon) refreshRooms(rooms []*hkRoom) {
 			r.battery.StatusLowBattery.SetValue(low)
 		}
 	}
+}
+
+// homekitSource names the controller that changed a value: its address
+// (an iPhone, or a home hub running an automation).
+func homekitSource(req *http.Request) string {
+	host, _, err := net.SplitHostPort(req.RemoteAddr)
+	if err != nil {
+		host = req.RemoteAddr
+	}
+	return "homekit " + host
 }

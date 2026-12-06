@@ -1,10 +1,13 @@
 package madhumakkhi
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -174,31 +177,50 @@ room = "office"
 	now = now.Add(46 * time.Minute)
 	office(2128)
 	step("CS=59 CH=1")
-	// Far below target, the comfort floor (65) rules; a burn that ends at
-	// the setpoint raises from what we asked, not from the adaptive 59.
+	// Modulating: down to 58. A burn ending right after that ended because
+	// we lowered: it doesn't count. (The office isn't warming, but that
+	// rule is tested above: keep it out.)
+	d.ot.lastBump = now
+	status(true, 30)
+	now = now.Add(6 * time.Minute)
+	step("CS=58 CH=1")
+	now = now.Add(time.Minute)
+	setpoint(58)
+	water(59)
+	status(false, 0)
+	step("CS=58 CH=1")
+	// Long burns ending at the setpoint raise it, but not above 62.
+	burn := func() {
+		d.ot.lastBump = now
+		now = now.Add(3 * time.Minute)
+		status(true, 0)
+		now = now.Add(11 * time.Minute)
+		setpoint(d.OTGW().Target)
+		water(d.OTGW().Target + 1)
+		status(false, 0)
+	}
+	burn()
+	step("CS=61 CH=1")
+	burn()
+	step("CS=62 CH=1")
+	burn()
+	step("CS=62 CH=1")
+	// Far below target, the comfort floor (65) goes above that.
 	office(2000)
 	d.ot.lastBump = now // keep the not-warming rule out of this
 	step("CS=65 CH=1")
-	setpoint(65)
-	water(65.5)
-	status(false, 0)
-	step("CS=68 CH=1")
-	// Modulating: down to 67. A burn ending right after that ended because
-	// we lowered: it doesn't count.
-	status(true, 30)
-	now = now.Add(6 * time.Minute)
-	step("CS=67 CH=1")
-	now = now.Add(time.Minute)
-	setpoint(67)
-	water(68)
-	status(false, 0)
-	step("CS=67 CH=1")
-	// The last setpoint is kept for a restart.
+	// The last setpoint is kept for a restart...
 	var o2 otgw
 	o2.loadState(statePath)
-	if o2.lastGood != 67 {
+	if o2.lastGood != 65 {
 		t.Fatalf("kept %v", o2.lastGood)
 	}
+	// ... but a heating period starts at most at 60.
+	demand()
+	step("CS=10 CH=0")
+	office(2180)
+	demand("office")
+	step("CS=60 CH=1")
 	// The gateway goes silent: back to the thermostat, once.
 	silent = true
 	now = now.Add(3 * time.Minute)
@@ -261,5 +283,24 @@ func TestOTGWBurnKind(t *testing.T) {
 	feed(time.Second, "B40000302")
 	if len(o.ends) != 2 || !o.ends[0].heating || o.ends[1].heating {
 		t.Fatalf("ends %+v", o.ends)
+	}
+}
+
+// A stream down for seconds isn't logged; one down for a minute is, once.
+func TestOTGWDownQuiet(t *testing.T) {
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	defer log.SetOutput(os.Stderr)
+	var o otgw
+	o.down("gw", fmt.Errorf("EOF"), 5*time.Second)
+	o.down("gw", fmt.Errorf("EOF"), 10*time.Second)
+	if buf.Len() != 0 {
+		t.Fatalf("logged %q", buf.String())
+	}
+	o.downSince = o.downSince.Add(-otgwQuiet)
+	o.down("gw", fmt.Errorf("EOF"), 20*time.Second)
+	o.down("gw", fmt.Errorf("EOF"), 40*time.Second)
+	if n := strings.Count(buf.String(), "\n"); n != 1 {
+		t.Fatalf("logged %q", buf.String())
 	}
 }

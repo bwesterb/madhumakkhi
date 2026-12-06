@@ -46,7 +46,14 @@ const (
 
 	waterMin, waterMax = 40.0, 75.0 // °C
 	waterStart         = 55.0
-	waterUp            = 3.0 // after a burn the water ended above the setpoint
+	// A heating period starts at the last setpoint, but at most this: a
+	// high one from an evening with one room open needn't carry over.
+	waterStartMax = 60.0
+	// The efficiency raises stop here: above it we rather have on/off
+	// burns with pauses (the pump keeps running) than poorer condensing.
+	// Only the comfort floor and steps go higher.
+	waterEffMax = 62.0
+	waterUp     = 3.0 // after a burn the water ended above the setpoint
 	// °C relative to the setpoint from which a burn's end counts as
 	// overshoot: this boiler stops at about 1 °C above it, and the flow
 	// temperature we see lags.
@@ -72,7 +79,7 @@ const (
 	stallAfter    = 45 * time.Minute
 	stallRise     = 0.1 // °C an asking room should rise in stallAfter
 	comfortStep   = 2.0
-	urgentDeficit = 1.0 // °C below target: no pause after short burns
+	urgentDeficit = 2.0 // °C below target: no pause after short burns
 )
 
 // OTGWStatus is what we know from the OpenTherm Gateway, in GET /boiler.
@@ -93,6 +100,9 @@ type OTGWStatus struct {
 	HotWaterT  float64   `json:"hot_water_temp"`
 	Starts     uint64    `json:"starts"`     // the boiler's burner start counter
 	BurnHours  uint64    `json:"burn_hours"` // the boiler's burner hours counter
+	// Burns we saw end since the daemon started, by kind.
+	HeatingBurns  uint64 `json:"heating_burns"`
+	HotWaterBurns uint64 `json:"hot_water_burns"`
 	// Our steering.
 	Steering bool      `json:"steering"`
 	Target   float64   `json:"target,omitempty"` // °C we ask (CS)
@@ -114,6 +124,11 @@ type otgw struct {
 	st         OTGWStatus
 	flameFrom  time.Time // zero: no burn, or one we didn't see start
 	statusSeen bool
+	// The stream: down since, and whether we said so (the OTGW's Wi-Fi
+	// drops it a few times a day for seconds; only longer is worth a line).
+	downSince  time.Time
+	downLogged bool
+	cmdFails   int           // commands failed in a row
 	dhwTime    time.Duration // of the current burn, with the hot-water bit
 	lastStatus time.Time
 	ends       []burnEnd
@@ -203,7 +218,13 @@ func (o *otgw) handle(m otMessage, now time.Time) {
 				o.lastStatus = now
 			case !flame && st.Flame && !o.flameFrom.IsZero():
 				dur := now.Sub(o.flameFrom)
-				o.ends = append(o.ends, burnEnd{at: now, dur: dur, heating: o.dhwTime < dur/2,
+				heating := o.dhwTime < dur/2
+				if heating {
+					st.HeatingBurns++
+				} else {
+					st.HotWaterBurns++
+				}
+				o.ends = append(o.ends, burnEnd{at: now, dur: dur, heating: heating,
 					water: st.Water, setpoint: st.Setpoint})
 				if len(o.ends) > 16 {
 					o.ends = o.ends[1:]
@@ -246,7 +267,11 @@ func (d *Daemon) runOTGW() {
 			if time.Since(start) > time.Minute {
 				delay = 5 * time.Second // it was connected: back off afresh
 			}
-			log.Printf("otgw: %s: %v; again in %s", host, err, delay)
+			select {
+			case <-d.conn.Done():
+			default:
+				d.ot.down(host, err, delay)
+			}
 			delay = min(delay*2, 5*time.Minute)
 		}
 		select {
@@ -281,8 +306,10 @@ func (d *Daemon) followOTGW(host string) error {
 	o.mu.Lock()
 	first := o.st.Host == ""
 	o.st.Host, o.st.Connected = host, true
+	logged := o.downLogged
+	o.downSince, o.downLogged = time.Time{}, false
 	o.mu.Unlock()
-	if first {
+	if first || logged {
 		log.Printf("otgw: following %s", host)
 	}
 	defer func() {
@@ -360,7 +387,7 @@ func (d *Daemon) steerOTGW(now time.Time) {
 	if asking && !o.period {
 		o.period, o.sp = true, waterStart
 		if o.lastGood != 0 {
-			o.sp = o.lastGood
+			o.sp = math.Min(o.lastGood, waterStartMax)
 		}
 		o.history = make(map[string][]tempSample)
 		reason = "rooms ask"
@@ -377,7 +404,7 @@ func (d *Daemon) steerOTGW(now time.Time) {
 			if e.heating && e.water >= e.setpoint+overshoot &&
 				(o.lastLower.IsZero() || e.at.Sub(o.lastLower) >= afterLower) {
 				// From what we asked: the comfort floor may be above sp.
-				o.sp = math.Max(o.sp, prevTarget) + waterUp
+				o.sp = math.Max(o.sp, math.Min(math.Max(o.sp, prevTarget)+waterUp, waterEffMax))
 				reason = fmt.Sprintf("burn of %s ended at %.1f °C", e.dur.Round(time.Second), e.water)
 				if e.dur < shortBurn {
 					o.st.Pause = e.at.Add(burnPause)
@@ -472,10 +499,19 @@ func (d *Daemon) steerOTGW(now time.Time) {
 	}
 	for _, cmd := range []string{fmt.Sprintf("CS=%.0f", cs), fmt.Sprintf("CH=%d", chv)} {
 		if err := otgwCommand(host, cmd); err != nil {
-			log.Printf("otgw: %v", err)
+			o.mu.Lock()
+			o.cmdFails++
+			n := o.cmdFails
+			o.mu.Unlock()
+			if n == 3 { // a single miss is the Wi-Fi; the gateway holds CS for a minute
+				log.Printf("otgw: %v (%d times in a row)", err, n)
+			}
 			return
 		}
 	}
+	o.mu.Lock()
+	o.cmdFails = 0
+	o.mu.Unlock()
 }
 
 func contains(l []string, s string) bool {
@@ -535,5 +571,22 @@ func (o *otgw) saveLocked() {
 	}{o.lastGood})
 	if err := writeFileAtomic(o.statePath, append(buf, '\n'), 0o600); err != nil {
 		log.Printf("otgw: saving %s: %v", o.statePath, err)
+	}
+}
+
+// otgwQuiet: a stream or commands down for less than this isn't logged.
+const otgwQuiet = time.Minute
+
+// down notes that the stream broke, and logs it once it lasts.
+func (o *otgw) down(host string, err error, retry time.Duration) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	now := time.Now()
+	if o.downSince.IsZero() {
+		o.downSince = now
+	}
+	if !o.downLogged && now.Sub(o.downSince) >= otgwQuiet {
+		o.downLogged = true
+		log.Printf("otgw: %s: %v (down since %s); again in %s", host, err, o.downSince.Format("15:04:05"), retry)
 	}
 }
