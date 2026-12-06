@@ -139,13 +139,24 @@ room = "office"
 	now = now.Add(8 * time.Minute)
 	water(58)
 	status(false, 0)
-	step("CS=20 CH=1") // paused: pumping, not burning
+	step("CS=10 CH=0") // paused
 	if o := d.OTGW(); o.Target != 58 || o.CH {
 		t.Fatalf("%+v", o)
 	}
 	now = now.Add(5 * time.Minute)
-	step("CS=20 CH=1")
-	now = now.Add(6 * time.Minute)
+	step("CS=10 CH=0")
+	// A burn in the pause (hot water, or the boiler's own) neither extends
+	// the pause nor raises the setpoint.
+	status(true, 0)
+	now = now.Add(time.Minute)
+	setpoint(10)
+	water(45)
+	status(false, 0)
+	step("CS=10 CH=0")
+	if o := d.OTGW(); o.Target != 58 || !o.Pause.Equal(time.Date(2026, 12, 4, 18, 18, 0, 0, time.UTC)) {
+		t.Fatalf("%+v", o)
+	}
+	now = now.Add(5 * time.Minute)
 	step("CS=58 CH=1")
 	// A steady burn modulating at 30 %: down by one after 5 minutes, and
 	// not again within the next 5.

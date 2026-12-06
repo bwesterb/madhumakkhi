@@ -122,7 +122,7 @@ func printBoiler(p palette, b madhumakkhi.BoilerStatus, now time.Time) {
 		case o.Target == 0:
 			w += ", heating off"
 		case !o.CH:
-			w += fmt.Sprintf(", paused until %s (pumping only)", o.Pause.Local().Format("15:04"))
+			w += fmt.Sprintf(", paused until %s", o.Pause.Local().Format("15:04"))
 		default:
 			w += fmt.Sprintf(", we ask %.0f °C", o.Target)
 		}

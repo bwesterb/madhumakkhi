@@ -67,10 +67,6 @@ const (
 	shortBurn      = 10 * time.Minute
 	burnPause      = 10 * time.Minute // after a short burn, from its end
 	idleCS         = 10               // °C: CS while no room asks (with CH=0)
-	// °C: CS in a pause, with CH=1: the boiler keeps pumping the hot water
-	// round (with CH=0 its pump stops a few minutes after the burner), and
-	// the water won't cool to this within a pause.
-	pauseCS = 20
 
 	comfortBase      = 45.0 // °C floor at no deficit,
 	comfortPerDegree = 10.0 // plus this per °C the coldest asking room is below target
@@ -401,6 +397,9 @@ func (d *Daemon) steerOTGW(now time.Time) {
 	if asking {
 		// Efficiency: overshoot up, steady modulation down.
 		for _, e := range ends {
+			if e.at.Before(o.st.Pause) {
+				continue // a burn in a pause (hot water, or the boiler's own) tells nothing
+			}
 			if e.heating && e.water >= e.setpoint+overshoot &&
 				(o.lastLower.IsZero() || e.at.Sub(o.lastLower) >= afterLower) {
 				// From what we asked: the comfort floor may be above sp.
@@ -495,7 +494,10 @@ func (d *Daemon) steerOTGW(now time.Time) {
 	case !asking:
 		cs, chv = idleCS, 0
 	case !ch:
-		cs = pauseCS
+		// In a pause heating is off: with CH=1 and a low CS (we tried 20)
+		// the Intergas heats to its own minimum, ~45 °C, burn after burn.
+		// Its pump runs on ~7 minutes after the burner anyway.
+		cs, chv = idleCS, 0
 	}
 	for _, cmd := range []string{fmt.Sprintf("CS=%.0f", cs), fmt.Sprintf("CH=%d", chv)} {
 		if err := otgwCommand(host, cmd); err != nil {
