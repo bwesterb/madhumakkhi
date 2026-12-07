@@ -176,3 +176,42 @@ room = "guest"
 	office(1800)
 	step(24, 25, 24, 15, 15)
 }
+
+// With only an OTGW (no LAN2RF) the demand is still worked out: the OTGW
+// steers by it.
+func TestBoilerOTGWOnly(t *testing.T) {
+	d := &Daemon{}
+	d.devices = devices{file: &NetworkFile{Devices: []*netDevice{
+		{IEEE: 1, Short: 0x1001, Model: "TRVZB"},
+		{IEEE: 2, Short: 0x1002, Model: "SNZB-02P"},
+	}}}
+	d.devices.setConfig(parseConfig(t, `
+[boiler]
+otgw = "127.0.0.1:1"
+[devices.office]
+ieee = "00:00:00:00:00:00:00:01"
+room = "office"
+[devices.office-sensor]
+ieee = "00:00:00:00:00:00:00:02"
+room = "office"
+`))
+	d.rooms.init()
+	d.rooms.targets["office"] = &roomTarget{Target: 2200}
+	report := func(short, cluster, id uint16, typ byte, n int64) {
+		d.live.update(&ZCLMessage{Peer: short, Endpoint: 1, Cluster: cluster,
+			Header: zcl.Header{Command: zcl.ReportAttributes},
+			Attrs:  []zcl.Attr{{ID: id, Type: typ, N: uint64(n)}}}, time.Now())
+	}
+	report(0x1002, clusterTemperature, 0, zcl.TypeInt16, 2150)
+	report(0x1001, clusterThermostat, attrRunningState, zcl.TypeBitmap16, 1)
+	d.readGateway()
+	d.decideHeat()
+	if b := d.Boiler(); fmt.Sprint(b.Demand) != "[office]" || b.Gateway != "" || b.OTGW == nil {
+		t.Fatalf("status %+v", b)
+	}
+	report(0x1002, clusterTemperature, 0, zcl.TypeInt16, 2210)
+	d.decideHeat()
+	if b := d.Boiler(); len(b.Demand) != 0 {
+		t.Fatalf("status %+v", b)
+	}
+}

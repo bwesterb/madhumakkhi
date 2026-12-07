@@ -67,12 +67,32 @@ func TestMuninBoiler(t *testing.T) {
 	}
 	st := madhumakkhi.BoilerStatus{Gateway: "10.0.20.10", Seen: time.Now(), BurnSeconds: 90.4, PumpSeconds: 120, Starts: 3}
 	writeBoiler(&b, st, false)
-	if want := "multigraph madhumakkhi_boiler\nburning.value 90\npumping.value 120\ntapping.value 0\nmultigraph madhumakkhi_boiler_starts\nstarts.value 3\n"; b.String() != want {
+	if want := "multigraph madhumakkhi_boiler\nburning.value 90\ntapping.value 0\npumping.value 120\nmultigraph madhumakkhi_boiler_starts\nstarts.value 3\n"; b.String() != want {
 		t.Errorf("got\n%s", b.String())
 	}
 	b.Reset()
 	writeBoiler(&b, st, true)
 	if !strings.Contains(b.String(), "burning.type DERIVE\nburning.min 0\nburning.cdef burning,100,*\n") {
+		t.Errorf("config\n%s", b.String())
+	}
+	// Only an OTGW: burner and hot water from it, no pump.
+	b.Reset()
+	ot := madhumakkhi.BoilerStatus{OTGW: &madhumakkhi.OTGWStatus{Seen: time.Now(), FlameSeconds: 61.6,
+		HotWaterSeconds: 10, Starts: 59300, HeatingBurns: 2, HotWaterBurns: 5}}
+	writeBoiler(&b, ot, false)
+	out := b.String()
+	for _, want := range []string{"multigraph madhumakkhi_boiler\nburning.value 62\ntapping.value 10\nmultigraph madhumakkhi_boiler_starts\nboiler.value 59300\nheating.value 2\nhotwater.value 5\n",
+		"multigraph madhumakkhi_otgw_modulation\nburning.value 62\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "pumping") || strings.Contains(out, "starts.value") {
+		t.Errorf("LAN2RF fields without one:\n%s", out)
+	}
+	b.Reset()
+	writeBoiler(&b, ot, true)
+	if strings.Contains(b.String(), "pumping.label") || !strings.Contains(b.String(), "graph_order burning modulation") {
 		t.Errorf("config\n%s", b.String())
 	}
 }

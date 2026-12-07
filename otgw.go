@@ -96,6 +96,13 @@ type OTGWStatus struct {
 	HotWaterT  float64   `json:"hot_water_temp"`
 	Starts     uint64    `json:"starts"`     // the boiler's burner start counter
 	BurnHours  uint64    `json:"burn_hours"` // the boiler's burner hours counter
+	// The thermostat's room temperature and setpoint (IDs 24 and 16).
+	RoomTemp     float64 `json:"room_temp"`
+	RoomSetpoint float64 `json:"room_setpoint"`
+	// Seconds with the flame on and in hot-water mode since the daemon
+	// started (for munin's share of time).
+	FlameSeconds    float64 `json:"flame_seconds"`
+	HotWaterSeconds float64 `json:"hot_water_seconds"`
 	// Burns we saw end since the daemon started, by kind.
 	HeatingBurns  uint64 `json:"heating_burns"`
 	HotWaterBurns uint64 `json:"hot_water_burns"`
@@ -127,6 +134,7 @@ type otgw struct {
 	cmdFails   int           // commands failed in a row
 	dhwTime    time.Duration // of the current burn, with the hot-water bit
 	lastStatus time.Time
+	statusAt   time.Time // the last status message
 	ends       []burnEnd
 
 	// steering
@@ -197,6 +205,18 @@ func (o *otgw) handle(m otMessage, now time.Time) {
 		case 0:
 			lo := m.val & 0xff
 			flame := lo&8 != 0
+			// Time in the previous state; the boiler answers about every
+			// second, so a longer gap is a dropped stream: count at most 5 s.
+			if !o.statusAt.IsZero() {
+				dt := min(now.Sub(o.statusAt), 5*time.Second).Seconds()
+				if st.Flame {
+					st.FlameSeconds += dt
+				}
+				if st.HotWater {
+					st.HotWaterSeconds += dt
+				}
+			}
+			o.statusAt = now
 			st.Fault, st.Heating, st.HotWater = lo&1 != 0, lo&2 != 0, lo&4 != 0
 			switch {
 			case !o.statusSeen:
@@ -229,6 +249,10 @@ func (o *otgw) handle(m otMessage, now time.Time) {
 			st.Flame = flame
 		case 1:
 			st.Setpoint = f88(m.val)
+		case 16:
+			st.RoomSetpoint = f88(m.val)
+		case 24:
+			st.RoomTemp = f88(m.val)
 		case 17:
 			st.Modulation = f88(m.val)
 		case 18:

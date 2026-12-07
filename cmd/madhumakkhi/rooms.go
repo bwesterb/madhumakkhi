@@ -63,7 +63,7 @@ func listRooms(ctx context.Context, socket string) error {
 	}
 	p.printTable([]string{"ROOM", "°C", "TARGET °C", "STATE", "HUMIDITY %", "SENSOR", "KNOBS"}, rows)
 	b, err := c.Boiler(ctx)
-	if err != nil || b.Gateway == "" {
+	if err != nil || (b.Gateway == "" && b.OTGW == nil) {
 		return err
 	}
 	fmt.Println()
@@ -154,7 +154,8 @@ func printBoiler(p palette, b madhumakkhi.BoilerStatus, now time.Time) {
 		demand = strings.Join(b.Demand, ", ")
 	}
 	line("heat for", demand)
-	if !b.Seen.IsZero() {
+	switch {
+	case !b.Seen.IsZero():
 		t := fmt.Sprintf("%.1f °C at %.2f °C", b.Setpoint, b.RoomTemp)
 		if o != nil && o.Steering {
 			t += gray(fmt.Sprintf(" (fallback; we set %d)", b.Want))
@@ -162,12 +163,16 @@ func printBoiler(p palette, b madhumakkhi.BoilerStatus, now time.Time) {
 			t += gray(fmt.Sprintf(" (we set %d)", b.Want))
 		}
 		line("thermostat", t)
+	case o != nil && o.RoomTemp != 0:
+		line("thermostat", fmt.Sprintf("%.1f °C at %.2f °C", o.RoomSetpoint, o.RoomTemp)+gray(" (the fallback, by its own setting)"))
 	}
 
 	// Sources.
 	var seen []string
 	if !b.Seen.IsZero() {
 		seen = append(seen, "LAN2RF "+madhumakkhi.Ago(b.Seen, now))
+	} else if b.Gateway != "" {
+		seen = append(seen, p.c(p.red, "LAN2RF: no reading"))
 	}
 	if b.OTGW != nil {
 		if b.OTGW.Seen.IsZero() {

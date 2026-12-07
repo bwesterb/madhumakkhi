@@ -224,54 +224,82 @@ func writeMunin(w io.Writer, l []madhumakkhi.DeviceStatus, config bool, now time
 // writeBoiler graphs the boiler: the share of time burning, pumping and
 // heating hot water, and burner starts per hour, from the daemon's
 // counters (DERIVE: munin computes the rates; a restart of the daemon
-// resets them, which min 0 drops).
+// resets them, which min 0 drops). With an OTGW the burner and hot water
+// come from it; the pump only from a LAN2RF (OpenTherm has no pump bit).
 func writeBoiler(w io.Writer, b madhumakkhi.BoilerStatus, config bool) {
-	if b.Gateway == "" {
+	o := b.OTGW
+	lan2rf := b.Gateway != ""
+	if !lan2rf && o == nil {
 		return
 	}
-	known := !b.Seen.IsZero()
-	val := func(f float64) string {
-		if !known {
+	lanVal := func(f float64) string {
+		if b.Seen.IsZero() {
 			return "U"
 		}
 		return fmt.Sprintf("%.0f", f)
 	}
+	otVal := func(f float64) string { // DERIVE: an integer
+		if otgwVal(o, 0, true) == "U" {
+			return "U"
+		}
+		return fmt.Sprintf("%.0f", f)
+	}
+	burn, tap, pump := "", "", ""
+	if lan2rf {
+		burn, tap, pump = lanVal(b.BurnSeconds), lanVal(b.TapSeconds), lanVal(b.PumpSeconds)
+	}
+	if o != nil {
+		burn, tap = otVal(o.FlameSeconds), otVal(o.HotWaterSeconds)
+	}
 	fmt.Fprintln(w, "multigraph madhumakkhi_boiler")
 	if config {
 		fmt.Fprint(w, "graph_title Boiler: share of time\ngraph_vlabel %\ngraph_category heating\ngraph_args --lower-limit 0 --upper-limit 100\n")
-		fmt.Fprint(w, "graph_info From the InComfort gateway, read every 30 s.\n")
+		src := "the InComfort gateway, read every 30 s"
+		if o != nil {
+			src = "the OpenTherm Gateway"
+			if lan2rf {
+				src += " (the pump from the InComfort gateway)"
+			}
+		}
+		fmt.Fprintf(w, "graph_info From %s.\n", src)
 		for _, f := range [][2]string{{"burning", "burner on"}, {"pumping", "pump on"}, {"tapping", "hot water"}} {
+			if f[0] == "pumping" && !lan2rf {
+				continue
+			}
 			fmt.Fprintf(w, "%s.label %s\n%s.type DERIVE\n%s.min 0\n%s.cdef %s,100,*\n", f[0], f[1], f[0], f[0], f[0], f[0])
 		}
 	} else {
-		fmt.Fprintf(w, "burning.value %s\npumping.value %s\ntapping.value %s\n", val(b.BurnSeconds), val(b.PumpSeconds), val(b.TapSeconds))
+		fmt.Fprintf(w, "burning.value %s\ntapping.value %s\n", burn, tap)
+		if lan2rf {
+			fmt.Fprintf(w, "pumping.value %s\n", pump)
+		}
 	}
 	fmt.Fprintln(w, "multigraph madhumakkhi_boiler_starts")
 	if config {
 		fmt.Fprint(w, "graph_title Boiler: burner starts\ngraph_vlabel starts per hour\ngraph_category heating\ngraph_args --lower-limit 0\n")
-		fmt.Fprint(w, "starts.label starts\nstarts.type DERIVE\nstarts.min 0\nstarts.cdef starts,3600,*\n")
-		if b.OTGW != nil {
+		if lan2rf {
+			fmt.Fprint(w, "starts.label starts\nstarts.type DERIVE\nstarts.min 0\nstarts.cdef starts,3600,*\n")
+		}
+		if o != nil {
 			// The boiler's own counter: no reset when the daemon restarts.
 			fmt.Fprint(w, "boiler.label starts (boiler's counter)\nboiler.type DERIVE\nboiler.min 0\nboiler.cdef boiler,3600,*\n")
 			fmt.Fprint(w, "heating.label heating burns (OTGW)\nheating.type DERIVE\nheating.min 0\nheating.cdef heating,3600,*\n")
 			fmt.Fprint(w, "hotwater.label hot-water burns (OTGW)\nhotwater.type DERIVE\nhotwater.min 0\nhotwater.cdef hotwater,3600,*\n")
 		}
 	} else {
-		fmt.Fprintf(w, "starts.value %s\n", val(float64(b.Starts)))
-		if o := b.OTGW; o != nil {
+		if lan2rf {
+			fmt.Fprintf(w, "starts.value %s\n", lanVal(float64(b.Starts)))
+		}
+		if o != nil {
 			v := "U" // not 0 before the first reading: that would look like 59000 starts
-			if o.Starts != 0 && otgwVal(o, 0, true) != "U" {
-				v = fmt.Sprint(o.Starts) // DERIVE: an integer
+			if o.Starts != 0 {
+				v = otVal(float64(o.Starts))
 			}
-			fmt.Fprintf(w, "boiler.value %s\n", v)
-			hv, wv := "U", "U"
-			if otgwVal(o, 0, true) != "U" {
-				hv, wv = fmt.Sprint(o.HeatingBurns), fmt.Sprint(o.HotWaterBurns)
-			}
-			fmt.Fprintf(w, "heating.value %s\nhotwater.value %s\n", hv, wv)
+			fmt.Fprintf(w, "boiler.value %s\nheating.value %s\nhotwater.value %s\n", v,
+				otVal(float64(o.HeatingBurns)), otVal(float64(o.HotWaterBurns)))
 		}
 	}
-	writeOTGW(w, b.OTGW, val(b.PumpSeconds), val(b.BurnSeconds), config)
+	writeOTGW(w, o, pump, burn, config)
 }
 
 func otgwVal(o *madhumakkhi.OTGWStatus, f float64, ok bool) string {
@@ -285,8 +313,8 @@ func otgwVal(o *madhumakkhi.OTGWStatus, f float64, ok bool) string {
 // modulation and pressure.
 //
 // OpenTherm has no pump bit: the share of time pumping, in the modulation
-// graph, comes from the LAN2RF's readings (pump and burn, DERIVE of their
-// seconds).
+// graph, comes from the LAN2RF's readings, if there is one (pump is "" if
+// not); burn is the burner's seconds (DERIVE).
 func writeOTGW(w io.Writer, o *madhumakkhi.OTGWStatus, pump, burn string, config bool) {
 	if o == nil {
 		return
@@ -307,13 +335,20 @@ func writeOTGW(w io.Writer, o *madhumakkhi.OTGWStatus, pump, burn string, config
 	fmt.Fprintln(w, "multigraph madhumakkhi_otgw_modulation")
 	if config {
 		fmt.Fprint(w, "graph_title Boiler: modulation\ngraph_vlabel %\ngraph_category heating\ngraph_args --lower-limit 0 --upper-limit 100\n")
-		fmt.Fprint(w, "graph_info Modulation as sampled every 5 minutes (0 also at the lowest flame); pumping and burning as the share of time the pump and burner ran (hot water included), from the LAN2RF.\n")
-		fmt.Fprint(w, "graph_order pumping burning modulation\n")
-		fmt.Fprint(w, "pumping.label pumping (share of time)\npumping.type DERIVE\npumping.min 0\npumping.cdef pumping,100,*\npumping.draw AREA\npumping.colour c6dbef\n")
+		fmt.Fprint(w, "graph_info Modulation as sampled every 5 minutes (0 also at the lowest flame); burning (and pumping, from the LAN2RF if there is one) as the share of time the burner and pump ran, hot water included.\n")
+		if pump != "" {
+			fmt.Fprint(w, "graph_order pumping burning modulation\n")
+			fmt.Fprint(w, "pumping.label pumping (share of time)\npumping.type DERIVE\npumping.min 0\npumping.cdef pumping,100,*\npumping.draw AREA\npumping.colour c6dbef\n")
+		} else {
+			fmt.Fprint(w, "graph_order burning modulation\n")
+		}
 		fmt.Fprint(w, "burning.label burning (share of time)\nburning.type DERIVE\nburning.min 0\nburning.cdef burning,100,*\nburning.draw AREA\nburning.colour ffb366\n")
 		fmt.Fprint(w, "modulation.label modulation\nmodulation.draw LINE2\nmodulation.colour cc0000\n")
 	} else {
-		fmt.Fprintf(w, "pumping.value %s\nburning.value %s\n", pump, burn)
+		if pump != "" {
+			fmt.Fprintf(w, "pumping.value %s\n", pump)
+		}
+		fmt.Fprintf(w, "burning.value %s\n", burn)
 		mod := o.Modulation
 		if !o.Flame {
 			mod = 0

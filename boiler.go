@@ -203,7 +203,8 @@ func round2(f float32) float64 { return math.Round(float64(f)*100) / 100 }
 // decideHeat works out which rooms ask for heat, and sets the thermostat
 // accordingly.
 func (d *Daemon) decideHeat() {
-	if d.devices.boilerHost() == "" {
+	lan2rf, otgw := d.devices.boilerHost() != "", d.devices.otgwHost() != ""
+	if !lan2rf && !otgw {
 		return // we don't drive a boiler
 	}
 	rooms := d.Rooms()
@@ -235,11 +236,25 @@ func (d *Daemon) decideHeat() {
 	b := &d.boiler
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.heater == nil || b.status.Error != "" {
+	// The thermostat through the LAN2RF, if we have one and it answers.
+	thermostat := lan2rf && b.heater != nil && b.status.Error == ""
+	if !thermostat && !otgw {
 		return // without a good reading we can't do anything sensible
 	}
+	if !thermostat {
+		// The OTGW steers by the demand alone.
+		if strings.Join(asking, ",") != strings.Join(b.status.Demand, ",") {
+			if len(asking) > 0 {
+				log.Printf("boiler: heat for %s", strings.Join(asking, ", "))
+			} else {
+				log.Printf("boiler: no room asks for heat")
+			}
+		}
+		b.status.Demand = asking
+		return
+	}
 	want := boilerIdle
-	if d.devices.otgwHost() != "" {
+	if otgw {
 		// The OTGW steers; the thermostat is the fallback should we stop.
 		want = otgwFallback
 	} else if len(asking) > 0 {
