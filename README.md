@@ -2,14 +2,9 @@ madhumakkhi
 ===========
 
 > [!NOTE]
-> :robot: Our house had one thermostat, in the living room, deciding the heat
-> for every room. I wanted each room to have its own target, with Zigbee
-> radiator knobs and temperature sensors, and the boiler to fire only as hot
-> and as long as the rooms need. So I asked Claude to write a Zigbee
-> coordinator for it, small and close to the wire, and later to steer the
-> boiler itself through an OpenTherm Gateway and to put it all in HomeKit.
-> It also switches our smart plugs. This is the result. Works well for us,
-> but it is written for our house: no guarantees and provided as-is!
+> :robot: Had Claude vibe a controller for our Zigbee smart radiator
+> knobs (Sonoff), opentherm gateway, and switches. Works well for us,
+> but your mileage may vary!
 
 A small Zigbee coordinator daemon for TI Z-Stack sticks (such as the Sonoff
 ZBDongle-P), with per-room heating on top:
