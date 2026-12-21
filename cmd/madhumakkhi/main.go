@@ -11,7 +11,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -151,15 +150,14 @@ func runDaemon(ctx context.Context, socket string, args []string) error {
 		}
 	}()
 
-	// Stop serving when the stick goes away, and exit with an error then,
-	// so that systemd restarts us.
+	// Stop serving when the stick goes away or HomeKit or the LAN API fails,
+	// and exit with that error, so that systemd restarts us.
 	serveCtx, stopServing := context.WithCancelCause(ctx)
 	defer stopServing(nil)
-	errStick := fmt.Errorf("lost the stick")
 	go func() {
 		select {
 		case <-d.Done():
-			stopServing(fmt.Errorf("%w: %v", errStick, d.Err()))
+			stopServing(fmt.Errorf("lost the stick: %v", d.Err()))
 		case <-serveCtx.Done():
 		}
 	}()
@@ -184,10 +182,10 @@ func runDaemon(ctx context.Context, socket string, args []string) error {
 	if err := d.Serve(serveCtx, socket); err != nil {
 		return err
 	}
-	if cause := context.Cause(serveCtx); errors.Is(cause, errStick) {
-		return cause
+	if ctx.Err() != nil {
+		return nil // told to stop
 	}
-	return nil
+	return context.Cause(serveCtx)
 }
 
 func status(ctx context.Context, socket string) error {

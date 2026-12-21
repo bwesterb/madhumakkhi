@@ -3,6 +3,7 @@ package madhumakkhi
 import (
 	"encoding/binary"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/bwesterb/madhumakkhi/zcl"
@@ -75,11 +76,15 @@ func (a IEEE) String() string {
 func (a IEEE) MarshalText() ([]byte, error) { return []byte(a.String()), nil }
 
 func (a *IEEE) UnmarshalText(t []byte) error {
+	parts := strings.Split(string(t), ":")
+	if len(parts) != 8 {
+		return fmt.Errorf("IEEE address %q: want eight bytes, like 00:12:4b:00:01:02:03:04", t)
+	}
 	var v uint64
-	for _, p := range strings.Split(string(t), ":") {
-		var x uint64
-		if _, err := fmt.Sscanf(p, "%02x", &x); err != nil {
-			return fmt.Errorf("IEEE address %q: %w", t, err)
+	for _, p := range parts {
+		x, err := strconv.ParseUint(p, 16, 8)
+		if err != nil || len(p) != 2 {
+			return fmt.Errorf("IEEE address %q: %q is not a byte in hex", t, p)
 		}
 		v = v<<8 | x
 	}

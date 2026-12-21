@@ -88,6 +88,8 @@ func (d *Daemon) open(ctx context.Context, port io.ReadWriteCloser) error {
 	d.started = time.Now()
 	d.stateChanges = make(chan byte, 16)
 	d.boiler.poke = make(chan struct{}, 1)
+	d.boiler.done = make(chan struct{})
+	d.ot.done = make(chan struct{})
 	if d.NetworkPath != "" {
 		st, err := loadNetworkFile(d.NetworkPath)
 		if err == nil {
@@ -253,6 +255,7 @@ func (d *Daemon) onFrame(dir znp.Direction, f znp.Frame) {
 func (d *Daemon) recoverFromReset() {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
+	d.rooms.stickReset()
 	if d.network != nil {
 		if err := d.ensureNetwork(ctx); err != nil {
 			log.Printf("after the stick's reset: %v", err)
@@ -271,8 +274,19 @@ func (d *Daemon) Done() <-chan struct{} { return d.conn.Done() }
 // Err says why the connection to the stick stopped.
 func (d *Daemon) Err() error { return d.conn.Err() }
 
-// Close saves the device state and closes the stick.
+// closeWait is how long Close waits for the boiler to be handed back to the
+// thermostat.
+const closeWait = 5 * time.Second
+
+// Close saves the device state, closes the stick and hands the boiler back
+// to the thermostat.
 func (d *Daemon) Close() error {
 	d.saveState()
-	return d.conn.Close()
+	err := d.conn.Close()
+	select {
+	case <-d.ot.done:
+	case <-time.After(closeWait):
+		log.Printf("otgw: not handed back in %s: the gateway drops our setpoint by itself", closeWait)
+	}
+	return err
 }

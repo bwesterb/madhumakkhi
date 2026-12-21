@@ -23,8 +23,8 @@ import (
 // boiler's flow temperature with its control setpoint override: CS=°C and
 // CH=0/1 through its REST API, repeated every 30 s. The gateway drops an
 // override that isn't repeated within a minute and then passes on what the
-// thermostat asks again, so if we stop, the thermostat takes over; for that
-// we keep it at a safe setpoint through the LAN2RF (otgwFallback).
+// thermostat asks again, so if we stop, the thermostat takes over, at its
+// own setting (or, with a LAN2RF, at otgwFallback).
 //
 // The flow temperature adapts:
 //   - The boiler can't burn below ~7 kW. If the open radiators take less at
@@ -147,6 +147,7 @@ type otgw struct {
 	statePath  string                  // where lastGood is kept across restarts
 	history    map[string][]tempSample // asking rooms' temperatures
 	overriding bool
+	done       chan struct{} // closed when runOTGW has stopped
 }
 
 type tempSample struct {
@@ -275,6 +276,7 @@ func (o *otgw) handle(m otMessage, now time.Time) {
 
 // runOTGW follows the OTGW's stream while the stick is up.
 func (d *Daemon) runOTGW() {
+	defer close(d.ot.done)
 	if d.RoomsPath != "" {
 		d.ot.loadState(filepath.Join(filepath.Dir(d.RoomsPath), "otgw.json"))
 	}
@@ -297,12 +299,16 @@ func (d *Daemon) runOTGW() {
 		select {
 		case <-time.After(delay):
 		case <-d.conn.Done():
+			<-d.boiler.done // it may be sending a setpoint
 			d.ot.mu.Lock()
 			was := d.ot.overriding
 			d.ot.overriding = false
 			d.ot.mu.Unlock()
 			if was && host != "" {
-				otgwCommand(host, "CS=0") // the thermostat takes over now
+				// The thermostat takes over now.
+				if err := otgwCommand(host, "CS=0"); err != nil {
+					log.Printf("otgw: handing back to the thermostat: %v", err)
+				}
 			}
 			return
 		}

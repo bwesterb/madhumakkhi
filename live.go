@@ -67,6 +67,16 @@ func (l *live) get(short, cluster, id uint16) (Value, bool) {
 	return Value{}, false
 }
 
+// heardWithin reports whether we heard anything from a device in the last
+// max. (Not whether a value is that recent: devices report some values,
+// such as a knob's running state, only when they change.)
+func (l *live) heardWithin(short uint16, max time.Duration) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	h := l.byShort[short]
+	return h != nil && time.Since(h.lastSeen) <= max
+}
+
 // ClusterName returns the cluster's name, or its ID in hex.
 func ClusterName(c uint16) string { return clusterName(c) }
 

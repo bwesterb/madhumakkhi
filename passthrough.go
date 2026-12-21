@@ -35,6 +35,7 @@ type passthrough struct {
 type pending struct {
 	knob, from string
 	short      uint16
+	at         time.Time
 }
 
 // zclSeq returns a sequence number for a request of ours, in 0x80..0xff:
@@ -69,7 +70,7 @@ func (d *Daemon) passOn(z *ZCLMessage) {
 		return
 	}
 	for _, a := range attrs {
-		if a.ID != 0x0000 || a.Type != zcl.TypeInt16 {
+		if a.ID != 0x0000 || a.Type != zcl.TypeInt16 || !plausibleTemp(a.Int()) {
 			continue
 		}
 		from, ok := d.devices.byShort(z.Peer)
@@ -95,7 +96,7 @@ func (d *Daemon) writeExternal(knob, from Device, centi int16) {
 	}
 	switched := d.pt.external[short]
 	trans := byte(afTransID.Add(1))
-	d.pt.pending[trans] = pending{knob: knob.Name, from: from.Name, short: short}
+	d.pt.pending[trans] = pending{knob: knob.Name, from: from.Name, short: short, at: time.Now()}
 	d.pt.mu.Unlock()
 
 	var p []byte
@@ -116,7 +117,7 @@ func (d *Daemon) writeExternal(knob, from Device, centi int16) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := d.sendDataTrans(ctx, trans, short, 1, ourEndpoint, clusterSonoff, frame); err != nil {
+	if err := d.sendDataTrans(ctx, trans, 0, short, 1, ourEndpoint, clusterSonoff, frame); err != nil {
 		d.pt.mu.Lock()
 		delete(d.pt.pending, trans)
 		d.pt.mu.Unlock()
@@ -136,6 +137,9 @@ func (d *Daemon) delivered(trans, status byte) {
 		return
 	}
 	delete(d.pt.pending, trans)
+	if time.Since(p.at) > confirmWait {
+		return // another message's: the ID was reused
+	}
 	if status != 0 {
 		delete(d.pt.external, p.short)
 		log.Printf("external temperature for %s from %s not delivered: %s", p.knob, p.from, znpStatusName(status))

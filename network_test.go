@@ -32,6 +32,7 @@ type zstack struct {
 	startups int
 	sent     chan []byte // AF_DATA_REQUEST data, if not nil
 	confirm  byte        // status of the AF_DATA_CONFIRMs
+	mute     bool        // knobs do not answer writes (they are lost)
 }
 
 // newZstack holds our test network in NV; running says whether it runs.
@@ -83,9 +84,14 @@ func (z *zstack) run() {
 		case "\x24\x01": // AF_DATA_REQUEST: accept, confirm, record
 			z.write(0x64, 0x01, 0x00)
 			z.mu.Lock()
-			st := z.confirm
+			st, mute := z.confirm, z.mute
 			z.mu.Unlock()
 			z.write(0x44, 0x80, st, 0x01, data[6])
+			// A knob answers a write (command 2) to its thermostat.
+			if st == 0 && !mute && data[4] == 0x01 && data[5] == 0x02 && data[12] == 0x02 {
+				z.write(0x44, 0x81, 0, 0, 0x01, 0x02, data[0], data[1], 1, 1, 0, 0x50, 0, 0, 0, 0, 0, 0, 4,
+					0x18, data[11], 0x04, 0x00, data[0], data[1], 0x1d)
+			}
 			if z.sent != nil {
 				z.sent <- append([]byte(nil), data...)
 			}

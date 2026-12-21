@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"sync/atomic"
+	"time"
 
 	"github.com/bwesterb/madhumakkhi/znp"
 )
@@ -92,20 +93,30 @@ func parseIncomingMsg(b []byte) (incomingMsg, error) {
 
 var afTransID atomic.Uint32
 
+// afAckRequest is the AF_DATA_REQUEST option that asks for an APS
+// acknowledgement: AF_DATA_CONFIRM then says whether the device itself got
+// the message, not just the first hop towards it.
+const afAckRequest = 0x10
+
+// confirmWait is how long we wait for an AF_DATA_CONFIRM. The transaction
+// IDs are one byte and reused within minutes: a later confirm with the same
+// ID is another message's.
+var confirmWait = 30 * time.Second
+
 // sendData sends a message to a device's endpoint with AF_DATA_REQUEST.
 // It returns when the stick has accepted it; delivery is confirmed later
 // by AF_DATA_CONFIRM.
 func (d *Daemon) sendData(ctx context.Context, dst uint16, dstEP, srcEP byte, cluster uint16, payload []byte) error {
-	return d.sendDataTrans(ctx, byte(afTransID.Add(1)), dst, dstEP, srcEP, cluster, payload)
+	return d.sendDataTrans(ctx, byte(afTransID.Add(1)), 0, dst, dstEP, srcEP, cluster, payload)
 }
 
 // sendDataTrans is sendData with a given AF transaction ID, for matching
-// the AF_DATA_CONFIRM.
-func (d *Daemon) sendDataTrans(ctx context.Context, trans byte, dst uint16, dstEP, srcEP byte, cluster uint16, payload []byte) error {
+// the AF_DATA_CONFIRM, and options (afAckRequest or 0).
+func (d *Daemon) sendDataTrans(ctx context.Context, trans, options byte, dst uint16, dstEP, srcEP byte, cluster uint16, payload []byte) error {
 	data := binary.LittleEndian.AppendUint16(nil, dst)
 	data = append(data, dstEP, srcEP)
 	data = binary.LittleEndian.AppendUint16(data, cluster)
-	data = append(data, trans, 0, defaultRadius, byte(len(payload)))
+	data = append(data, trans, options, defaultRadius, byte(len(payload)))
 	data = append(data, payload...)
 	rsp, err := d.conn.Request(ctx, znp.NewFrame(znp.SREQ, znp.AF, afDataRequest, data))
 	if err != nil {

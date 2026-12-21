@@ -69,6 +69,7 @@ type boiler struct {
 	lastSet time.Time
 	setWant int // what we last sent
 	poke    chan struct{}
+	done    chan struct{} // closed when runBoiler has stopped
 }
 
 // boilerHost returns the gateway from the config; "" if none.
@@ -102,6 +103,7 @@ func (d *Daemon) pokeBoiler() {
 // runBoiler reads the gateway every minute and decides on heat after every
 // reading and when poked, while the stick is up.
 func (d *Daemon) runBoiler() {
+	defer close(d.boiler.done)
 	t := time.NewTicker(boilerPoll)
 	defer t.Stop()
 	d.readGateway()
