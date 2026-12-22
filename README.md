@@ -11,7 +11,11 @@ ZBDongle-P), with per-room heating on top:
 
 - **Rooms.** Each room has a target temperature. A sensor's readings go into
   the external temperature of the radiator knobs (Sonoff TRVZB) in its room,
-  and the knobs get the room's target.
+  and the knobs get the room's target. A TRVZB opens only about 1 °C below
+  its setpoint, whatever its control precision says, so the daemon nudges a
+  closed knob open 0.2 °C below the target: it raises the knob's setpoint
+  until it opens, then puts it back. One that won't open is reported (weak
+  batteries). A knob that lost its settings (new batteries) gets them back.
 - **Boiler.** While a knob in a room below its target is open, the boiler
   heats. Through an [OpenTherm Gateway](https://otgw.tclcode.com/) the
   daemon chooses the flow temperature itself (40–75 °C): it follows the

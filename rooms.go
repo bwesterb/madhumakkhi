@@ -43,12 +43,14 @@ const (
 
 // While the boiler heats for some rooms, the others that are below their
 // target + roomBoost get that on their knobs, so that they take heat from
-// the running water too (longer burns, fewer starts). The knob opens below
-// it minus its control precision and closes at it, when the boost ends.
+// the running water too (longer burns, fewer starts).
 const roomBoost = 50 // 0.01 °C
 
-// knobSetpoint is what a room's knobs should have.
-func (r *rooms) knobSetpoint(room string, t *roomTarget) int16 {
+// knobSetpoint is what a knob in a room should have.
+func (r *rooms) knobSetpoint(room string, short uint16, t *roomTarget) int16 {
+	if n := r.nudges[short]; n != nil && !n.raised.IsZero() {
+		return t.Target + nudgeBy
+	}
 	if r.boosted[room] {
 		return t.Target + roomBoost
 	}
@@ -157,6 +159,8 @@ type rooms struct {
 	failed    map[uint16]bool       // logged a failed write; cleared by a success
 	pending   map[byte]*knobWrite   // by AF transaction ID, awaiting AF_DATA_CONFIRM
 	last      map[uint16]*knobWrite // the last write to each knob
+	nudges    map[uint16]*nudge     // see nudge.go
+	precision map[uint16]*precision
 }
 
 func (r *rooms) init() {
@@ -170,6 +174,8 @@ func (r *rooms) init() {
 		r.failed = make(map[uint16]bool)
 		r.pending = make(map[byte]*knobWrite)
 		r.last = make(map[uint16]*knobWrite)
+		r.nudges = make(map[uint16]*nudge)
+		r.precision = make(map[uint16]*precision)
 	}
 }
 
@@ -310,7 +316,7 @@ func (d *Daemon) applyRooms() {
 				w.mode = &wantMode
 			}
 			if !t.Off {
-				want := d.rooms.knobSetpoint(room, t)
+				want := d.rooms.knobSetpoint(room, short, t)
 				if s, ok := d.rooms.setpoint[short]; !ok || s != want || again && last.setpoint != nil {
 					w.setpoint = &want
 				}
@@ -516,7 +522,7 @@ func (d *Daemon) watchKnob(z *ZCLMessage) {
 	if !ok || k.Room == "" || !isKnobModel(k.Model) {
 		return
 	}
-	changed := false
+	changed, started := false, false
 	d.rooms.mu.Lock()
 	d.rooms.init()
 	d.rooms.expireLocked()
@@ -525,6 +531,7 @@ func (d *Daemon) watchKnob(z *ZCLMessage) {
 	for _, a := range attrs {
 		if a.ID == attrCalibration {
 			d.rooms.started[z.Peer] = time.Now()
+			started = true
 		}
 	}
 	quiet := time.Since(d.rooms.lastWrite[z.Peer]) > handGrace &&
@@ -544,7 +551,7 @@ func (d *Daemon) watchKnob(z *ZCLMessage) {
 			}
 			prev, known := d.rooms.setpoint[z.Peer]
 			d.rooms.setpoint[z.Peer] = v
-			if t != nil && quiet && !maybe && known && v != prev && v != d.rooms.knobSetpoint(k.Room, t) {
+			if t != nil && quiet && !maybe && known && v != prev && v != d.rooms.knobSetpoint(k.Room, z.Peer, t) {
 				log.Printf("rooms: %s target %s °C (turned on %s)", k.Room, degrees(v), k.label())
 				t.Target = v
 				changed = true
@@ -568,6 +575,9 @@ func (d *Daemon) watchKnob(z *ZCLMessage) {
 		d.rooms.saveLocked()
 	}
 	d.rooms.mu.Unlock()
+	if started {
+		go d.knobStarted(k)
+	}
 	if changed {
 		go d.applyRooms()
 	}

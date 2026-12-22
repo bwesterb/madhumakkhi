@@ -197,7 +197,11 @@ func (d *Daemon) handleSetRoom(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *Daemon) handleDevices(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, d.live.status(d.devices.list()))
+	l := d.live.status(d.devices.list())
+	for i := range l {
+		l[i].FailedNudges = d.rooms.failedNudges(uint16(l[i].Short))
+	}
+	writeJSON(w, http.StatusOK, l)
 }
 
 func (d *Daemon) handleSetSwitch(w http.ResponseWriter, r *http.Request) {

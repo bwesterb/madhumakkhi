@@ -213,7 +213,7 @@ func (d *Daemon) decideHeat() {
 	var asking, boost []string
 	for _, r := range rooms {
 		// The knob is the hysteresis: it opens just below its setpoint
-		// (its control precision) and closes at it.
+		// (if need be nudged, see nudge.go) and closes at it.
 		if !r.Off && r.Heating && r.Temperature != nil && *r.Temperature < r.Target {
 			asking = append(asking, r.Name)
 		}

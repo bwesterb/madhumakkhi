@@ -148,6 +148,7 @@ func (d *Daemon) open(ctx context.Context, port io.ReadWriteCloser) error {
 	}
 	go d.saveStatePeriodically()
 	go d.keepRooms()
+	go d.keepNudging()
 	go d.runBoiler()
 	go d.runOTGW()
 	go d.keepSwitches()

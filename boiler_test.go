@@ -117,7 +117,7 @@ room = "guest"
 		t.Fatalf("status %+v", b)
 	}
 	// Guest, at 23.00 with target 22.70, takes heat too: its knobs get 23.20.
-	if !d.rooms.boosted["guest"] || d.rooms.knobSetpoint("guest", d.rooms.targets["guest"]) != 2320 {
+	if !d.rooms.boosted["guest"] || d.rooms.knobSetpoint("guest", 0, d.rooms.targets["guest"]) != 2320 {
 		t.Fatalf("guest not boosted: %v", d.rooms.boosted)
 	}
 	// 21.95: still below 22 with the knob open, so still heating; the

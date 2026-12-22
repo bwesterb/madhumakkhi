@@ -87,6 +87,8 @@ type DeviceStatus struct {
 	LastSeen    time.Time `json:"last_seen,omitzero"`
 	LinkQuality byte      `json:"lqi,omitempty"`
 	Values      []Value   `json:"values,omitempty"`
+	// Knobs: how many times in a row it didn't open when we made it.
+	FailedNudges int `json:"failed_nudges,omitempty"`
 }
 
 type attrKey struct {

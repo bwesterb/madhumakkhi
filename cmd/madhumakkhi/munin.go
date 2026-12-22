@@ -57,6 +57,12 @@ var muninGraphs = []muninGraph{
 			}
 			return fmt.Sprint(v.N & 1), true
 		}},
+	// A knob that doesn't open likely has weak batteries, whatever
+	// percentage it reports.
+	{id: "madhumakkhi_stuck", title: "Radiator knobs: failed attempts to open", vlabel: "in a row", args: "--lower-limit 0",
+		which: isKnob, value: func(d madhumakkhi.DeviceStatus, _ time.Time) (string, bool) {
+			return fmt.Sprint(d.FailedNudges), true
+		}, limits: "%s.warning 2\n"},
 	{id: "madhumakkhi_power", title: "Switches: power", vlabel: "W", args: "--lower-limit 0",
 		which: isSwitch, value: attrValue(0x0b04, 0x050b)},
 	{id: "madhumakkhi_humidity", title: "Humidity", vlabel: "%", args: "--lower-limit 0 --upper-limit 100",

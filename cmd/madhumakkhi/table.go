@@ -87,6 +87,9 @@ func devicesTables(p palette, l []madhumakkhi.DeviceStatus, now time.Time) {
 			if v, ok := d.Get(0x0201, 0x0029); ok && v.N&1 != 0 {
 				state = cell{"🔥 " + v.Plain(), p.red + p.bold}
 			}
+			if d.FailedNudges > 0 {
+				state = cell{fmt.Sprintf("won't open (%d×)", d.FailedNudges), p.yellow}
+			}
 			valve := cell{"-", p.gray}
 			o, ok1 := d.Get(0xfc11, 0x600b)
 			c, ok2 := d.Get(0xfc11, 0x600c)
