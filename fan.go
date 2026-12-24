@@ -37,8 +37,6 @@ const (
 	// Wet towels or a failing sensor needn't keep the fan up for ever: after
 	// this, wait until the bathroom has been dry once.
 	showerMax = 3 * time.Hour
-	// At night the fan goes no higher than mid by itself.
-	nightFrom, nightTo = 22, 7
 
 	fanSilence = 2 * time.Minute // not heard for this long: log it, forget the speed
 )
@@ -106,7 +104,7 @@ func (s *shower) demand(excess float64, now time.Time) (int, string) {
 		return fanLow, ""
 	}
 	reason := fmt.Sprintf("bathroom %.0f points more humid", excess)
-	if h := now.Hour(); excess >= showerHigh && h >= nightTo && h < nightFrom {
+	if excess >= showerHigh {
 		return fanHigh, reason
 	}
 	return fanMid, reason
@@ -245,7 +243,9 @@ func fanPath(percent int) string {
 // Only runFan calls it.
 func (d *Daemon) stepFan(c FanConfig, now time.Time) error {
 	f := &d.fan
-	s, err := f.pankha(http.MethodGet, c.Host, "/status")
+	// "serf" tells pankha that we're watching: without us it puts the fan back
+	// on low itself, after two hours.
+	s, err := f.pankha(http.MethodGet, c.Host, "/status?serf")
 	f.mu.Lock()
 	f.st.Host = c.Host
 	d.setAuto(c, now)

@@ -115,14 +115,6 @@ func TestFanShower(t *testing.T) {
 	ft.after(time.Minute, 90)
 }
 
-func TestFanShowerAtNight(t *testing.T) {
-	ft := newFanTest(t)
-	ft.now = time.Date(2026, 12, 24, 23, 0, 0, 0, time.Local)
-	ft.humidity(60, 43)
-	ft.after(0, 50)
-	ft.after(2*time.Hour, 50)
-}
-
 func TestFanChoiceEnds(t *testing.T) {
 	ft := newFanTest(t)
 	ft.after(0, 30)

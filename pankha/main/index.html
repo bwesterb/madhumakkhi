@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pankha</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --line: light-dark(#ccd5d3, #3a4644); --on: light-dark(#0b6e63, #4fc3b3);
+  --on-text: light-dark(#fff, #06201c); --dim: light-dark(#5b6765, #9aa8a5) }
+body { font: 17px/1.5 system-ui, sans-serif; max-width: 25rem; margin: 0 auto; padding: 2rem 1.2rem;
+  background: light-dark(#f7faf9, #131918) }
+h1 { font-size: 1.1rem; font-weight: 600; margin: 0 }
+#now { font-size: 4rem; font-weight: 650; line-height: 1.15; font-variant-numeric: tabular-nums }
+p { margin: 0; color: var(--dim) }
+#sub { min-height: 1.5em; margin-bottom: 1.5rem }
+.row { display: grid; grid-template-columns: repeat(4, 1fr); gap: .5rem }
+button, select { font: inherit; color: inherit; background: none; min-height: 3rem;
+  border: 1px solid var(--line); border-radius: .5rem; padding: .3rem .7rem }
+button { cursor: pointer }
+button[aria-pressed=true] { background: var(--on); border-color: var(--on); color: var(--on-text) }
+button small { display: block; opacity: .75 }
+:focus-visible { outline: 2px solid var(--on); outline-offset: 2px }
+label { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-top: 1.2rem }
+input[type=range] { flex: 1; accent-color: var(--on) }
+output { min-width: 3em; text-align: right; font-variant-numeric: tabular-nums }
+#msg { min-height: 1.5em; margin: 1.2rem 0; color: light-dark(#a3281c, #ff9c8f) }
+fieldset { border: 0; padding: 0; margin: 0; min-width: 0 }
+fieldset:disabled { opacity: .5 }
+footer { font-size: .85rem }
+</style>
+<h1>pankha <span lang="hi">पंखा</span></h1>
+<main>
+  <div id="now">–</div>
+  <p id="sub"></p>
+  <fieldset id="controls">
+    <div class="row" id="presets"></div>
+    <label>For <select id="timer">
+      <option value="0">until changed</option><option value="15">15 minutes</option>
+      <option value="30">30 minutes</option><option value="60">1 hour</option>
+      <option value="120">2 hours</option></select></label>
+    <label>Exact <input id="percent" type="range" min="20" max="100" step="5"><output id="pout"></output></label>
+  </fieldset>
+</main>
+<p id="msg" role="status"></p>
+<footer><p id="info"></p></footer>
+<script>
+const $ = id => document.getElementById(id);
+let busy = false, sliding = false;
+
+const presets = [[1, 30], [2, 50], [3, 90], [4, 100]].map(([n, pct]) => {
+  const b = document.createElement("button");
+  b.innerHTML = `${n}<small>${pct}%</small>`;
+  b.onclick = () => set(`speed=${n}&timer=${$("timer").value}`);
+  $("presets").append(b);
+  return b;
+});
+
+async function call(path, method = "GET") {
+  const r = await fetch(path, { method, signal: AbortSignal.timeout(20000) });
+  if (!r.ok) throw Error(await r.text());
+  show(await r.json());
+}
+
+function show(s) {
+  const known = s.age >= 0;
+  $("now").textContent = known ? s.percent + "%" : "–";
+  $("sub").textContent = !s.paired ? "Not paired with the fan" : !known ? "Waiting for the fan" :
+    (s.speed ? "Speed " + s.speed : "Exact power") +
+    (s.timer ? ", on a timer" : "") + (s.age > 90 ? `, last heard ${Math.round(s.age / 60)} min ago` : "");
+  presets.forEach((b, i) => b.setAttribute("aria-pressed", known && s.speed == i + 1));
+  if (!sliding && known) { $("percent").value = s.percent; $("pout").textContent = s.percent + "%"; }
+  const h = Math.floor(s.uptime / 3600);
+  $("info").textContent = `WiFi ${s.rssi} dBm · up ${h < 48 ? h + " h" : Math.floor(h / 24) + " days"} · ` +
+    `${s.missed} missed · ${s.version}`;
+}
+
+async function run(path, method) {
+  if (busy) return;
+  busy = true;
+  if (method) $("controls").disabled = true;
+  try { await call(path, method); $("msg").textContent = ""; }
+  catch (e) { $("msg").textContent = e.name == "TimeoutError" || e instanceof TypeError ? "Can't reach pankha." : e.message; }
+  busy = false;
+  $("controls").disabled = false;
+}
+async function set(q) {
+  while (busy) await new Promise(r => setTimeout(r, 50));
+  run("/speed?" + q, "POST");
+}
+
+$("percent").oninput = e => { sliding = true; $("pout").textContent = e.target.value + "%"; };
+$("percent").onchange = e => { sliding = false; set("percent=" + e.target.value); };
+const poll = () => document.hidden || run("/status");
+poll();
+setInterval(poll, 5000);
+document.onvisibilitychange = poll;
+</script>
+</html>

@@ -130,6 +130,8 @@ last flow temperature, so a heating period starts where the last one ended.
 Packages
 --------
 
+- `pankha`: the firmware (C, ESP-IDF) of the ESP32 that controls the fan; see its
+  README.
 - `znp`: the serial Monitor and Test protocol from TI SWRA198: frames,
   one synchronous request at a time, notifications.
 - `zcl`: ZCL frame headers, data types, read records.
