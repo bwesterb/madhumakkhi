@@ -22,7 +22,7 @@ import (
 //
 // We see a choice made elsewhere as a speed we didn't set.
 const (
-	fanPoll = 10 * time.Second
+	fanPoll = 30 * time.Second // as often as pankha asks the fan
 	fanHold = time.Hour
 	fanLow  = 30 // %: the fan's speed 1
 	fanMid  = 50 // 2
