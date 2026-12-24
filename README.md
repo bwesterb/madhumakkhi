@@ -24,8 +24,13 @@ ZBDongle-P), with per-room heating on top:
   target take heat from the same burn. The room thermostat stays as the
   fallback. (Or, without an OTGW, it sets an InComfort thermostat through the
   LAN2RF gateway.)
+- **Ventilation.** The fan speeds up while the bathroom is more humid than
+  another room, through pankha, our ESP32 that speaks the fan's (Zehnder)
+  radio protocol. A speed someone chooses, on the fan's remote, pankha's page
+  or HomeKit, holds for an hour; then it's automatic again.
 - **HomeKit.** A bridge with a thermostat per room and the smart plugs
-  (Sonoff S60ZBTPF) as outlets or lights.
+  (Sonoff S60ZBTPF) as outlets or lights, and the ventilation: off is
+  automatic, on is high for an hour.
 - **Monitoring.** A munin plugin for temperatures, knobs, batteries, link
   quality, plugs' power and the boiler; `mesh` shows the routing tables.
 
@@ -41,6 +46,7 @@ than modelling devices, and understands just the clusters these devices use.
     madhumakkhi set office 21.5              # a room's target; or off, on
     madhumakkhi switches                     # plugs: state, power, energy
     madhumakkhi on|off amplifier
+    madhumakkhi fan [1-4|40%|auto]           # the ventilation, or set it for an hour
     madhumakkhi mesh [-graph]                # neighbour and routing tables
     madhumakkhi munin [config]               # munin multigraph plugin
 
@@ -58,6 +64,8 @@ with a small HTTP/JSON API, also usable with `curl --unix-socket`:
 | `GET /boiler`           | what the boiler does and why                                   |
 | `GET /switches`         | plugs: state, power, energy                                    |
 | `POST /switches/NAME`   | `{"on": true}`                                                 |
+| `GET /fan`              | the ventilation: speed, someone's choice, what automatic asks and why |
+| `POST /fan`             | `{"percent": 50}` for an hour, or `{"auto": true}`             |
 
 `POST /znp` passes anything through, including writes to the stick's NV
 memory: it can break the network. Every command is logged. To let a device
@@ -90,6 +98,11 @@ needs a restart):
 
     [homekit]
     pin = "12344321"
+
+    [fan]
+    host = "10.0.20.19"           # pankha
+    humidity = "bathroom-sensor"  # speed up while this is more humid
+    reference = "hall-sensor"     # than this
 
     [devices.office]
     ieee = "60:83:da:ff:fe:23:b4:6a"

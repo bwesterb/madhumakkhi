@@ -18,7 +18,7 @@ import (
 
 // HomeKit: one bridge with a thermostat per room with knobs, a
 // temperature (and humidity) sensor per other room with a sensor, and an
-// outlet or light per switch. Rooms show the lowest battery among their
+// outlet or light per switch, and the ventilation fan. Rooms show the lowest battery among their
 // devices. The accessories are fixed when the daemon starts: a new room
 // or switch needs a restart.
 
@@ -48,6 +48,68 @@ type hkSwitch struct {
 	inUse *characteristic.OutletInUse // nil for a light
 }
 
+// hkFan is the ventilation: on while it does more than low. The fan is never
+// really off: off means automatic, and on means high for a while.
+type hkFan struct {
+	a      *accessory.A
+	active *characteristic.Active
+	speed  *characteristic.RotationSpeed
+}
+
+func (d *Daemon) homekitFan() *hkFan {
+	f := &hkFan{a: accessory.New(accessory.Info{Name: "Ventilation", Manufacturer: "madhumakkhi", Model: "fan", SerialNumber: "fan"}, accessory.TypeFan)}
+	s := service.NewFanV2()
+	f.active, f.speed = s.Active, characteristic.NewRotationSpeed()
+	s.AddC(f.speed.C)
+	f.a.AddS(s.S)
+	f.a.Id = accessoryID("fan:ventilation")
+	set := func(req FanRequest, r *http.Request) {
+		req.Source = homekitSource(r)
+		if err := d.SetFan(req); err != nil {
+			log.Printf("homekit: %v", err)
+		}
+	}
+	f.speed.OnValueUpdate(func(v, _ float64, r *http.Request) {
+		if r == nil {
+			return // our own update
+		}
+		if v < fanMin {
+			set(FanRequest{Auto: true}, r)
+		} else {
+			set(FanRequest{Percent: int(v)}, r)
+		}
+	})
+	f.active.OnValueUpdate(func(v, _ int, r *http.Request) {
+		if r == nil {
+			return
+		}
+		if v == characteristic.ActiveInactive {
+			set(FanRequest{Auto: true}, r)
+		} else if st := d.Fan(); st.Chosen == 0 && st.Percent <= fanLow {
+			// Without a choice of speed; one sent along may come before or after.
+			set(FanRequest{Percent: fanHigh}, r)
+		}
+	})
+	return f
+}
+
+func (f *hkFan) refresh(st FanStatus) {
+	if st.Seen.IsZero() {
+		return
+	}
+	// A choice counts at once, before the fan has followed.
+	p := st.Percent
+	if st.Chosen != 0 {
+		p = st.Chosen
+	}
+	active := characteristic.ActiveInactive
+	if p > fanLow {
+		active = characteristic.ActiveActive
+	}
+	f.active.SetValue(active)
+	f.speed.SetValue(float64(p))
+}
+
 // accessoryID is a stable ID for a room's accessory (1 is the bridge).
 func accessoryID(room string) uint64 {
 	h := fnv.New32a()
@@ -67,6 +129,11 @@ func title(s string) string {
 // keeps its keys and pairings.
 func (d *Daemon) ServeHomeKit(ctx context.Context, cfg HomeKitConfig, db string) error {
 	bridge, accs, rooms, sws := d.homekitAccessories()
+	var hf *hkFan
+	if d.fanConfig().Host != "" {
+		hf = d.homekitFan()
+		accs = append(accs, hf.a)
+	}
 	srv, err := hap.NewServer(hap.NewFsStore(db), bridge, accs...)
 	if err != nil {
 		return err
@@ -78,6 +145,9 @@ func (d *Daemon) ServeHomeKit(ctx context.Context, cfg HomeKitConfig, db string)
 		defer t.Stop()
 		for {
 			d.refreshHomeKit(rooms, sws)
+			if hf != nil {
+				hf.refresh(d.Fan())
+			}
 			select {
 			case <-t.C:
 			case <-ctx.Done():

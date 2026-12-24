@@ -49,6 +49,8 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc("POST /rooms/{name}", d.handleSetRoom)
 	mux.HandleFunc("GET /switches", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, d.Switches()) })
 	mux.HandleFunc("POST /switches/{name}", d.handleSetSwitch)
+	mux.HandleFunc("GET /fan", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, d.Fan()) })
+	mux.HandleFunc("POST /fan", d.handleSetFan)
 	return mux
 }
 
@@ -211,6 +213,20 @@ func (d *Daemon) handleSetSwitch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := d.SetSwitch(r.PathValue("name"), req.On); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{})
+}
+
+func (d *Daemon) handleSetFan(w http.ResponseWriter, r *http.Request) {
+	var req FanRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	req.Source = "api"
+	if err := d.SetFan(req); err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}

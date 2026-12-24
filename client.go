@@ -172,3 +172,16 @@ func (c *Client) SetSwitch(ctx context.Context, name string, on bool) error {
 	var out struct{}
 	return c.do(ctx, http.MethodPost, "/switches/"+url.PathEscape(name), SwitchRequest{On: on}, &out)
 }
+
+// Fan returns what the ventilation fan does and why.
+func (c *Client) Fan(ctx context.Context) (FanStatus, error) {
+	var s FanStatus
+	err := c.do(ctx, http.MethodGet, "/fan", nil, &s)
+	return s, err
+}
+
+// SetFan sets the fan's speed for a while, or puts it back on automatic.
+func (c *Client) SetFan(ctx context.Context, req FanRequest) error {
+	var out struct{}
+	return c.do(ctx, http.MethodPost, "/fan", req, &out)
+}

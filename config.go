@@ -26,6 +26,11 @@ import (
 //	listen = "10.0.0.1:33141"
 //	allow = ["10.0.0.15"]
 //
+//	[fan]
+//	host = "10.0.20.19"
+//	humidity = "bathroom-sensor"
+//	reference = "hall-sensor"
+//
 // Devices are named by their key and found by their IEEE address. Room
 // links devices: a sensor's temperature goes to the knobs in its room.
 type Config struct {
@@ -33,6 +38,7 @@ type Config struct {
 	Boiler  BoilerConfig             `toml:"boiler"`
 	HomeKit HomeKitConfig            `toml:"homekit"`
 	HTTP    HTTPConfig               `toml:"http"`
+	Fan     FanConfig                `toml:"fan"`
 
 	byIEEE map[IEEE]*DeviceConfig
 }

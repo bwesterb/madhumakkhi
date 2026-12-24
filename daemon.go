@@ -71,6 +71,7 @@ type Daemon struct {
 	boiler       boiler
 	sw           switches
 	ot           otgw
+	fan          fan
 	netMu        sync.Mutex // one ensureNetwork at a time
 	stateChanges chan byte  // ZDO_STATE_CHANGE_IND states
 }
@@ -90,6 +91,8 @@ func (d *Daemon) open(ctx context.Context, port io.ReadWriteCloser) error {
 	d.boiler.poke = make(chan struct{}, 1)
 	d.boiler.done = make(chan struct{})
 	d.ot.done = make(chan struct{})
+	d.fan.poke = make(chan struct{}, 1)
+	d.fan.client.Timeout = 10 * time.Second
 	if d.NetworkPath != "" {
 		st, err := loadNetworkFile(d.NetworkPath)
 		if err == nil {
@@ -152,6 +155,7 @@ func (d *Daemon) open(ctx context.Context, port io.ReadWriteCloser) error {
 	go d.runBoiler()
 	go d.runOTGW()
 	go d.keepSwitches()
+	go d.runFan()
 	return nil
 }
 

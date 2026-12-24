@@ -42,6 +42,7 @@ commands:
   mesh [-graph] [-png file]    neighbour and routing tables of the stick and every
                                router; -graph draws them inline (kitty protocol)
   on|off SWITCH                switch a switch on or off
+  fan [1-4|20%%-100%%|auto]      the ventilation, or set its speed for an hour
   munin [config]               munin multigraph plugin output
 
 The socket defaults to %s.
@@ -81,6 +82,8 @@ func main() {
 		err = setRoom(ctx, *socket, args)
 	case "switches":
 		err = listSwitches(ctx, *socket)
+	case "fan":
+		err = fan(ctx, *socket, args)
 	case "mesh":
 		err = mesh(ctx, *socket, args)
 	case "on", "off":

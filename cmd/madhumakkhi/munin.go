@@ -381,5 +381,27 @@ func munin(ctx context.Context, socket string, args []string) error {
 	if b, err := c.Boiler(ctx); err == nil {
 		writeBoiler(os.Stdout, b, config)
 	}
+	if f, err := c.Fan(ctx); err == nil {
+		writeFan(os.Stdout, f, config, time.Now())
+	}
 	return nil
+}
+
+// writeFan graphs the ventilation fan's speed, and what automatic asks: they
+// differ while someone's choice holds.
+func writeFan(w io.Writer, f madhumakkhi.FanStatus, config bool, now time.Time) {
+	if f.Host == "" {
+		return
+	}
+	fmt.Fprintln(w, "multigraph madhumakkhi_fan")
+	if config {
+		fmt.Fprint(w, "graph_title Ventilation\ngraph_vlabel % of full power\ngraph_category heating\ngraph_args --lower-limit 0 --upper-limit 100\n")
+		fmt.Fprint(w, "speed.label fan\nspeed.draw AREA\nspeed.colour aec7e8\nauto.label automatic asks\nauto.draw LINE1\nauto.colour d62728\n")
+		return
+	}
+	speed := "U"
+	if now.Sub(f.Seen) < 5*time.Minute {
+		speed = fmt.Sprint(f.Percent)
+	}
+	fmt.Fprintf(w, "speed.value %s\nauto.value %d\n", speed, f.Auto)
 }
