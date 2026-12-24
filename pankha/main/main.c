@@ -80,10 +80,10 @@ static void radio_task(void *arg)
             next = now_s() + POLL_S;
         }
         // Another remote on our network may just have changed something
-        if (zehnder_overhear(100))
+        if (zehnder_overhear(0))
             next = now_s() + 1;
         xSemaphoreGive(lock);
-        vTaskDelay(2); // let a waiting request have the lock
+        radio_idle(1000); // without the lock, so that requests needn't wait
 
         if (online_at && now_s() - online_at > OFFLINE_REBOOT_S)
             esp_restart();
@@ -114,10 +114,11 @@ static esp_err_t send_status(httpd_req_t *r)
     esp_wifi_sta_get_ap_info(&ap);
     snprintf(b, sizeof b,
              "{\"speed\":%u,\"percent\":%u,\"timer\":%s,\"age\":%lld,\"missed\":%u,"
-             "\"paired\":%s,\"radio\":%s,\"rssi\":%d,\"uptime\":%lld,\"heap\":%lu,\"version\":\"%s\"}\n",
+             "\"paired\":%s,\"radio\":%s,\"dr\":%s,\"rssi\":%d,\"uptime\":%lld,\"heap\":%lu,\"version\":\"%s\"}\n",
              state.speed, state.percent, state.timer ? "true" : "false",
              seen ? (esp_timer_get_time() - seen) / 1000000 : -1LL, missed,
-             pairing.net ? "true" : "false", radio_ok ? "true" : "false", ap.rssi, now_s(),
+             pairing.net ? "true" : "false", radio_ok ? "true" : "false",
+             radio_wired() ? "true" : "false", ap.rssi, now_s(),
              (unsigned long)esp_get_minimum_free_heap_size(), esp_app_get_description()->version);
     httpd_resp_set_type(r, "application/json");
     return httpd_resp_sendstr(r, b);

@@ -4,9 +4,12 @@ Our own firmware (C, ESP-IDF 6.1.1) for an ESP32 with an nRF905 radio, that acts
 as an extra remote for the ventilation. madhumakkhi decides the speed; without it (it asks for
 `/status?serf`) the fan goes back to low after two hours.
 
-| nRF905 | VCC | GND | SCK | MOSI | MISO | CSN | CE | PWR | TXEN | CD |
-|---|---|---|---|---|---|---|---|---|---|---|
-| ESP32 | 3V3 | GND | D18 | D23 | D19 | TX2 (17) | D27 | D26 | D25 | D33 |
+| nRF905 | VCC | GND | SCK | MOSI | MISO | CSN | CE | PWR | TXEN | CD | DR |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| ESP32 | 3V3 | GND | D18 | D23 | D19 | TX2 (17) | D27 | D26 | D25 | D33 | D32 |
+
+DR is optional: with it the radio wakes us (`dr` in `/status`), without it we look
+every 10 ms.
 
 HTTP on 10.0.20.19 port 80, open to whoever can reach it. Browsers may only
 send commands from its own page, by the names in `allowed()` in `main/main.c`:
