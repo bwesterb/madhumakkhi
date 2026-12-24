@@ -27,7 +27,7 @@
 #define LOW 30             // %: speed 1
 #define ALONE_S (2 * 3600) // faster than low for this long without serf: back to low
 #define OFFLINE_REBOOT_S 900
-#define KEEPALIVE_S 20 // /events: say something at least this often
+#define KEEPALIVE_S 60 // /events: say something at least this often
 #define WATCHERS 4
 
 static const char *TAG = "pankha";

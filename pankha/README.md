@@ -18,7 +18,7 @@ send commands from its own page, by the names in `allowed()` in `main/main.c`:
 - `GET /status`: speed, percent of full power, whether a timer runs, `age` (s since the fan
   last answered; it's asked every 30 s), `missed` polls, WiFi signal.
 - `GET /events`: a stream with the same status as a line of JSON, at once, on every
-  change, and at least every 20 s. `n` counts the changes, to tell which is newer: this
+  change, and at least every minute. `n` counts the changes, to tell which is newer: this
   line or the answer to a `POST /speed`. At most four listeners: a
   fifth replaces the oldest, but not serf.
 - `POST /speed?speed=1..4&timer=MINUTES` or `?percent=20..100`: answers once the fan

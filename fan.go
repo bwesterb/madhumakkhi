@@ -39,8 +39,9 @@ const (
 	// this, wait until the bathroom has been dry once.
 	showerMax = 3 * time.Hour
 
-	fanIdle    = 50 * time.Second // no line from pankha (it sends one every 20 s): reconnect
-	fanSilence = 2 * time.Minute  // not heard for this long: log it, forget the speed
+	fanIdle    = 150 * time.Second // no line from pankha (it sends one every minute): reconnect
+	fanRetry   = 10 * time.Second  // after failing to set the speed
+	fanSilence = 2 * time.Minute   // not heard for this long: log it, forget the speed
 )
 
 // FanConfig is the [fan] section.
@@ -357,7 +358,8 @@ func (d *Daemon) stepFan(c FanConfig, e *fanEvent, now time.Time) error {
 	f.mu.Unlock()
 	s, err := f.pankha(http.MethodPost, c.Host, fanPath(want))
 	if err != nil {
-		return err // again at the next line
+		time.AfterFunc(fanRetry, d.pokeFan)
+		return err
 	}
 	f.mu.Lock()
 	f.set, f.asked, f.n = s.Percent, 0, s.N
@@ -376,8 +378,8 @@ func (d *Daemon) fanConfig() FanConfig {
 }
 
 // runFan keeps the fan at the right speed while the stick is up. It looks
-// again whenever pankha says something, which is at least every 20 s, and when
-// poked: at a choice or a new humidity.
+// again whenever pankha says something, which is at least every minute, and when
+// poked: at a choice, a new humidity, or to try again.
 func (d *Daemon) runFan() {
 	f := &d.fan
 	events := make(chan fanEvent, 16)
