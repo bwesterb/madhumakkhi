@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -41,6 +43,7 @@ import (
 const (
 	otgwStreamPort = 25238
 	otgwSilence    = time.Minute     // no line for this long: reconnect
+	otgwBatch      = 80              // bytes to wait for, ~2 s: they come in ~14 pieces a second
 	otgwStale      = 2 * time.Minute // no message for this long: don't steer
 	otgwFallback   = 20              // °C: the thermostat's setpoint while we steer
 
@@ -318,12 +321,29 @@ func (d *Daemon) runOTGW() {
 	}
 }
 
+// wakeAfter has the kernel wake us only once n bytes have arrived (or the
+// connection ends).
+func wakeAfter(c *net.TCPConn, n int) error {
+	raw, err := c.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var err2 error
+	err = raw.Control(func(fd uintptr) {
+		err2 = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RCVLOWAT, n)
+	})
+	return errors.Join(err, err2)
+}
+
 func (d *Daemon) followOTGW(host string) error {
 	c, err := net.DialTimeout("tcp", net.JoinHostPort(host, fmt.Sprint(otgwStreamPort)), 10*time.Second)
 	if err != nil {
 		return err
 	}
 	defer c.Close()
+	if err := wakeAfter(c.(*net.TCPConn), otgwBatch); err != nil {
+		log.Printf("otgw: SO_RCVLOWAT: %v", err) // works without, just wakes us more
+	}
 	go func() {
 		<-d.conn.Done()
 		c.Close()

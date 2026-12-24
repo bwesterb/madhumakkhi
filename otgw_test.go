@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -313,5 +315,42 @@ func TestOTGWDownQuiet(t *testing.T) {
 	o.down("gw", fmt.Errorf("EOF"), 40*time.Second)
 	if n := strings.Count(buf.String(), "\n"); n != 1 {
 		t.Fatalf("logged %q", buf.String())
+	}
+}
+
+func TestWakeAfter(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	c, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	far, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wakeAfter(c.(*net.TCPConn), 80); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for range 20 {
+			far.Write([]byte("T8000"))
+			time.Sleep(2 * time.Millisecond)
+		}
+		far.Write([]byte("end")) // fewer than 80: the close delivers them
+		far.Close()
+	}()
+	b := make([]byte, 4096)
+	first, err := c.Read(b)
+	if err != nil || first < 80 {
+		t.Errorf("woken after %d bytes, %v", first, err)
+	}
+	rest, err := io.ReadAll(c)
+	if err != nil || first+len(rest) != 103 {
+		t.Errorf("got %d bytes, %v", first+len(rest), err)
 	}
 }
