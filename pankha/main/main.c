@@ -47,6 +47,7 @@ static volatile int64_t online_at; // 0 while online
 
 static TaskHandle_t events;
 static QueueHandle_t newcomers; // struct watcher
+enum { CHANGED = 1, NEWCOMER = 2 }; // what events_task is notified of
 
 static int64_t now_s(void) { return esp_timer_get_time() / 1000000; }
 
@@ -60,7 +61,7 @@ static void heard(const struct fan_state *s)
     changes += changed;
     taskEXIT_CRITICAL(&state_mux);
     if (changed)
-        xTaskNotifyGive(events);
+        xTaskNotify(events, CHANGED, eSetBits);
 }
 
 static void radio_task(void *arg)
@@ -177,13 +178,21 @@ static void events_task(void *arg)
     (void)arg;
     static struct watcher ws[WATCHERS]; // oldest first
     size_t n = 0;
+    int64_t due = 0; // the next keepalive
     for (;;) {
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(KEEPALIVE_S * 1000));
+        int64_t wait = due - esp_timer_get_time();
+        uint32_t why = 0;
+        xTaskNotifyWait(0, UINT32_MAX, &why, wait > 0 ? pdMS_TO_TICKS(wait / 1000) + 1 : 0);
+        bool all = why & CHANGED || esp_timer_get_time() >= due;
+        if (all)
+            due = esp_timer_get_time() + KEEPALIVE_S * 1000000LL;
+        size_t old = n;
         struct watcher w;
         while (xQueueReceive(newcomers, &w, 0)) {
             if (n == WATCHERS) { // the oldest is likeliest to be gone
                 drop(&ws[0]);
                 memmove(ws, ws + 1, --n * sizeof *ws);
+                old -= old > 0;
             }
             ws[n++] = w;
         }
@@ -191,11 +200,12 @@ static void events_task(void *arg)
         status(b);
         size_t kept = 0;
         for (size_t i = 0; i < n; i++) {
-            if (httpd_resp_sendstr_chunk(ws[i].r, b)) {
+            bool tell = all || i >= old; // a newcomer's first line is for it alone
+            if (tell && httpd_resp_sendstr_chunk(ws[i].r, b)) {
                 drop(&ws[i]);
                 continue;
             }
-            if (ws[i].serf)
+            if (tell && ws[i].serf)
                 serf_at = now_s();
             ws[kept++] = ws[i];
         }
@@ -231,7 +241,7 @@ static esp_err_t get_events(httpd_req_t *r)
         httpd_req_async_handler_complete(w.r);
         return ESP_FAIL;
     }
-    xTaskNotifyGive(events);
+    xTaskNotify(events, NEWCOMER, eSetBits);
     return ESP_OK;
 }
 
