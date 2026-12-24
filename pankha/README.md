@@ -19,7 +19,8 @@ send commands from its own page, by the names in `allowed()` in `main/main.c`:
   last answered; it's asked every 30 s), `missed` polls, WiFi signal.
 - `GET /events`: a stream with the same status as a line of JSON, at once, on every
   change, and at least every 20 s. `n` counts the changes, to tell which is newer: this
-  line or the answer to a `POST /speed`. At most three listeners: a fourth replaces the oldest.
+  line or the answer to a `POST /speed`. At most four listeners: a
+  fifth replaces the oldest, but not serf.
 - `POST /speed?speed=1..4&timer=MINUTES` or `?percent=20..100`: answers once the fan
   confirmed it, 500 if it doesn't. Presets: 1 30%, 2 50%, 3 90%, 4 100%. With a
   percentage the fan reports speed 0. After the timer it returns to the previous speed. The fan ignores preset 0.

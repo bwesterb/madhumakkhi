@@ -28,7 +28,7 @@
 #define ALONE_S (2 * 3600) // faster than low for this long without serf: back to low
 #define OFFLINE_REBOOT_S 900
 #define KEEPALIVE_S 20 // /events: say something at least this often
-#define WATCHERS 3
+#define WATCHERS 4
 
 static const char *TAG = "pankha";
 
@@ -189,7 +189,16 @@ static void events_task(void *arg)
         size_t old = n;
         struct watcher w;
         while (xQueueReceive(newcomers, &w, 0)) {
-            if (n == WATCHERS) { // the oldest is likeliest to be gone
+            // serf listens once: if it's back, its old connection is dead. Others
+            // make room, the oldest first, but serf stays.
+            size_t out = 0;
+            while (out < n && ws[out].serf != w.serf)
+                out++;
+            if (out < n && (w.serf || n == WATCHERS)) {
+                drop(&ws[out]);
+                memmove(ws + out, ws + out + 1, (--n - out) * sizeof *ws);
+                old -= out < old;
+            } else if (n == WATCHERS) { // for serf: the oldest
                 drop(&ws[0]);
                 memmove(ws, ws + 1, --n * sizeof *ws);
                 old -= old > 0;
