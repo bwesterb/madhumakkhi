@@ -30,8 +30,10 @@ type HomeKitConfig struct {
 }
 
 const (
-	homekitRefresh = 15 * time.Second
-	lowBattery     = 20 // %
+	// Changes come in bunches, and a switch takes a moment to report that it
+	// did what HomeKit asked: wait this long before showing them.
+	homekitSettle = 300 * time.Millisecond
+	lowBattery    = 20 // %
 )
 
 type hkRoom struct {
@@ -67,6 +69,7 @@ func (d *Daemon) homekitFan() *hkFan {
 		req.Source = homekitSource(r)
 		if err := d.SetFan(req); err != nil {
 			log.Printf("homekit: %v", err)
+			d.pokeHomeKit() // it shows what was asked
 		}
 	}
 	f.speed.OnValueUpdate(func(v, _ float64, r *http.Request) {
@@ -97,8 +100,9 @@ func (f *hkFan) refresh(st FanStatus) {
 	if st.Seen.IsZero() {
 		return
 	}
-	// A choice counts at once, before the fan has followed.
-	p := st.Percent
+	// What the fan should do: it follows within a second or so, and until then
+	// the old speed would undo what someone just picked in HomeKit.
+	p := st.Auto
 	if st.Chosen != 0 {
 		p = st.Chosen
 	}
@@ -108,6 +112,14 @@ func (f *hkFan) refresh(st FanStatus) {
 	}
 	f.active.SetValue(active)
 	f.speed.SetValue(float64(p))
+}
+
+// pokeHomeKit has the accessories updated.
+func (d *Daemon) pokeHomeKit() {
+	select {
+	case d.homekit <- struct{}{}:
+	default:
+	}
 }
 
 // accessoryID is a stable ID for a room's accessory (1 is the bridge).
@@ -141,18 +153,17 @@ func (d *Daemon) ServeHomeKit(ctx context.Context, cfg HomeKitConfig, db string)
 	srv.Pin, srv.Addr, srv.Ifaces = cfg.Pin, cfg.Addr, cfg.Ifaces
 
 	go func() {
-		t := time.NewTicker(homekitRefresh)
-		defer t.Stop()
 		for {
 			d.refreshHomeKit(rooms, sws)
 			if hf != nil {
 				hf.refresh(d.Fan())
 			}
 			select {
-			case <-t.C:
+			case <-d.homekit:
 			case <-ctx.Done():
 				return
 			}
+			time.Sleep(homekitSettle)
 		}
 	}()
 	log.Printf("homekit: %d rooms and %d switches on %s", len(rooms), len(sws), cfg.Addr)
@@ -202,6 +213,7 @@ func (d *Daemon) homekitAccessories() (*accessory.A, []*accessory.A, []*hkRoom, 
 				on := false
 				if err := d.SetRoom(name, RoomRequest{Target: &v, Off: &on, Source: homekitSource(req)}); err != nil {
 					log.Printf("homekit: %s: %v", name, err)
+					d.pokeHomeKit() // it shows what was asked
 				}
 			})
 			th.TargetHeatingCoolingState.OnCValueUpdate(func(_ *characteristic.C, nv, _ interface{}, req *http.Request) {
@@ -212,6 +224,7 @@ func (d *Daemon) homekitAccessories() (*accessory.A, []*accessory.A, []*hkRoom, 
 				off := v == characteristic.TargetHeatingCoolingStateOff
 				if err := d.SetRoom(name, RoomRequest{Off: &off, Source: homekitSource(req)}); err != nil {
 					log.Printf("homekit: %s: %v", name, err)
+					d.pokeHomeKit() // it shows what was asked
 				}
 			})
 			r.hum = characteristic.NewCurrentRelativeHumidity()
@@ -251,6 +264,7 @@ func (d *Daemon) homekitAccessories() (*accessory.A, []*accessory.A, []*hkRoom, 
 		s.on.OnValueRemoteUpdate(func(on bool) {
 			if err := d.SetSwitch(name, on); err != nil {
 				log.Printf("homekit: %s: %v", name, err)
+				d.pokeHomeKit() // it shows what was asked
 			}
 		})
 		a.Id = accessoryID("switch:" + name)
@@ -315,7 +329,7 @@ func (d *Daemon) refreshRooms(rooms []*hkRoom) {
 					f := float64(v.Int()) / 100
 					temp = &f
 				}
-				if v, ok := d.live.get(short, 0x0405, 0x0000); ok {
+				if v, ok := d.live.get(short, clusterHumidity, 0x0000); ok {
 					f := float64(v.Int()) / 100
 					hum = &f
 				}

@@ -1,8 +1,8 @@
 # pankha (पंखा): controls the Zehnder ComfoFan
 
 Our own firmware (C, ESP-IDF 6.1.1) for an ESP32 with an nRF905 radio, that acts
-as an extra remote for the ventilation. madhumakkhi decides the speed; without it (it asks for
-`/status?serf`) the fan goes back to low after two hours.
+as an extra remote for the ventilation. madhumakkhi decides the speed; without it (it listens to
+`/events?serf`) the fan goes back to low after two hours.
 
 | nRF905 | VCC | GND | SCK | MOSI | MISO | CSN | CE | PWR | TXEN | CD | DR |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -17,6 +17,9 @@ send commands from its own page, by the names in `allowed()` in `main/main.c`:
 - `GET /`: a page to control it.
 - `GET /status`: speed, percent of full power, whether a timer runs, `age` (s since the fan
   last answered; it's asked every 30 s), `missed` polls, WiFi signal.
+- `GET /events`: a stream with the same status as a line of JSON, at once, on every
+  change, and at least every 20 s. `n` counts the changes, to tell which is newer: this
+  line or the answer to a `POST /speed`. At most three listeners: a fourth replaces the oldest.
 - `POST /speed?speed=1..4&timer=MINUTES` or `?percent=20..100`: answers once the fan
   confirmed it, 500 if it doesn't. Presets: 1 30%, 2 50%, 3 90%, 4 100%. With a
   percentage the fan reports speed 0. After the timer it returns to the previous speed. The fan ignores preset 0.

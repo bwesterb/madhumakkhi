@@ -12,8 +12,10 @@
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "lwip/sockets.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "radio.h"
@@ -25,21 +27,41 @@
 #define LOW 30             // %: speed 1
 #define ALONE_S (2 * 3600) // faster than low for this long without serf: back to low
 #define OFFLINE_REBOOT_S 900
+#define KEEPALIVE_S 20 // /events: say something at least this often
+#define WATCHERS 3
 
 static const char *TAG = "pankha";
 
 static SemaphoreHandle_t lock; // radio and everything below
 static struct pairing pairing;
+static portMUX_TYPE state_mux = portMUX_INITIALIZER_UNLOCKED; // for the next three
 static struct fan_state state;
 static int64_t seen;     // when state was read, 0: never
+static uint32_t changes; // counts changes of state
 static unsigned missed;  // polls without an answer, since boot
 static bool radio_ok, pair_now;
-static volatile uint32_t serf_at; // when serf last asked for the status
+static volatile uint32_t serf_at; // when serf was last listening
 
 static nvs_handle_t nvs;
 static volatile int64_t online_at; // 0 while online
 
+static TaskHandle_t events;
+static QueueHandle_t newcomers; // struct watcher
+
 static int64_t now_s(void) { return esp_timer_get_time() / 1000000; }
+
+// Takes in what the fan said, and tells the watchers if it changed.
+static void heard(const struct fan_state *s)
+{
+    taskENTER_CRITICAL(&state_mux);
+    bool changed = !seen || s->speed != state.speed || s->percent != state.percent || s->timer != state.timer;
+    state = *s;
+    seen = esp_timer_get_time();
+    changes += changed;
+    taskEXIT_CRITICAL(&state_mux);
+    if (changed)
+        xTaskNotifyGive(events);
+}
 
 static void radio_task(void *arg)
 {
@@ -63,15 +85,14 @@ static void radio_task(void *arg)
             if (zehnder_query(&s)) {
                 if (s.speed != state.speed || s.percent != state.percent)
                     ESP_LOGI(TAG, "speed %u, %u%%%s", s.speed, s.percent, s.timer ? ", on a timer" : "");
-                state = s;
-                seen = esp_timer_get_time();
+                heard(&s);
                 // serf (madhumakkhi) decides how long the fan runs fast; if it's gone, we do
                 if (s.percent <= LOW)
                     low_at = now_s();
                 else if (now_s() - low_at > ALONE_S && now_s() - serf_at > ALONE_S) {
                     ESP_LOGW(TAG, "fast for long, and no word from serf: back to low");
                     if (zehnder_set(1, 0, &s))
-                        state = s;
+                        heard(&s);
                 }
             } else {
                 missed++;
@@ -107,21 +128,79 @@ static bool allowed(httpd_req_t *r)
     return false;
 }
 
-static esp_err_t send_status(httpd_req_t *r)
+#define STATUS_LEN 320
+
+static void status(char b[STATUS_LEN])
 {
-    char b[320];
+    taskENTER_CRITICAL(&state_mux);
+    struct fan_state s = state;
+    int64_t at = seen;
+    uint32_t n = changes;
+    taskEXIT_CRITICAL(&state_mux);
     wifi_ap_record_t ap = {0};
     esp_wifi_sta_get_ap_info(&ap);
-    snprintf(b, sizeof b,
-             "{\"speed\":%u,\"percent\":%u,\"timer\":%s,\"age\":%lld,\"missed\":%u,"
+    snprintf(b, STATUS_LEN,
+             "{\"n\":%lu,\"speed\":%u,\"percent\":%u,\"timer\":%s,\"age\":%lld,\"missed\":%u,"
              "\"paired\":%s,\"radio\":%s,\"dr\":%s,\"rssi\":%d,\"uptime\":%lld,\"heap\":%lu,\"version\":\"%s\"}\n",
-             state.speed, state.percent, state.timer ? "true" : "false",
-             seen ? (esp_timer_get_time() - seen) / 1000000 : -1LL, missed,
+             (unsigned long)n, s.speed, s.percent, s.timer ? "true" : "false",
+             at ? (esp_timer_get_time() - at) / 1000000 : -1LL, missed,
              pairing.net ? "true" : "false", radio_ok ? "true" : "false",
              radio_wired() ? "true" : "false", ap.rssi, now_s(),
              (unsigned long)esp_get_minimum_free_heap_size(), esp_app_get_description()->version);
+}
+
+static esp_err_t send_status(httpd_req_t *r)
+{
+    char b[STATUS_LEN];
+    status(b);
     httpd_resp_set_type(r, "application/json");
     return httpd_resp_sendstr(r, b);
+}
+
+// Those listening on /events: they get the status as a line at once, on every change,
+// and every KEEPALIVE_S.
+struct watcher {
+    httpd_req_t *r;
+    bool serf;
+};
+
+static void drop(const struct watcher *w)
+{
+    httpd_handle_t srv = w->r->handle;
+    int fd = httpd_req_to_sockfd(w->r);
+    httpd_req_async_handler_complete(w->r);
+    httpd_sess_trigger_close(srv, fd);
+}
+
+static void events_task(void *arg)
+{
+    (void)arg;
+    static struct watcher ws[WATCHERS]; // oldest first
+    size_t n = 0;
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(KEEPALIVE_S * 1000));
+        struct watcher w;
+        while (xQueueReceive(newcomers, &w, 0)) {
+            if (n == WATCHERS) { // the oldest is likeliest to be gone
+                drop(&ws[0]);
+                memmove(ws, ws + 1, --n * sizeof *ws);
+            }
+            ws[n++] = w;
+        }
+        char b[STATUS_LEN];
+        status(b);
+        size_t kept = 0;
+        for (size_t i = 0; i < n; i++) {
+            if (httpd_resp_sendstr_chunk(ws[i].r, b)) {
+                drop(&ws[i]);
+                continue;
+            }
+            if (ws[i].serf)
+                serf_at = now_s();
+            ws[kept++] = ws[i];
+        }
+        n = kept;
+    }
 }
 
 static esp_err_t get_page(httpd_req_t *r)
@@ -136,10 +215,24 @@ static esp_err_t get_page(httpd_req_t *r)
 
 static esp_err_t get_status(httpd_req_t *r)
 {
-    char q[8];
-    if (!httpd_req_get_url_query_str(r, q, sizeof q) && !strcmp(q, "serf"))
-        serf_at = now_s();
     return send_status(r);
+}
+
+static esp_err_t get_events(httpd_req_t *r)
+{
+    char q[8];
+    struct watcher w = {.serf = !httpd_req_get_url_query_str(r, q, sizeof q) && !strcmp(q, "serf")};
+    int one = 1;
+    setsockopt(httpd_req_to_sockfd(r), IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+    httpd_resp_set_type(r, "application/x-ndjson");
+    if (httpd_req_async_handler_begin(r, &w.r))
+        return ESP_ERR_NO_MEM;
+    if (!xQueueSend(newcomers, &w, 0)) {
+        httpd_req_async_handler_complete(w.r);
+        return ESP_FAIL;
+    }
+    xTaskNotifyGive(events);
+    return ESP_OK;
 }
 
 static esp_err_t get_frames(httpd_req_t *r)
@@ -179,10 +272,8 @@ static esp_err_t post_speed(httpd_req_t *r)
     xSemaphoreTake(lock, portMAX_DELAY);
     struct fan_state s;
     bool ok = pairing.net && (percent ? zehnder_set_percent(percent, &s) : zehnder_set(speed, timer, &s));
-    if (ok) {
-        state = s;
-        seen = esp_timer_get_time();
-    }
+    if (ok)
+        heard(&s);
     xSemaphoreGive(lock);
     ESP_LOGI(TAG, "set speed %d, timer %d, percent %d: %s", speed, timer, percent, ok ? "ok" : "no answer");
     if (!ok)
@@ -343,6 +434,8 @@ void app_main(void)
     if (pairing.net)
         zehnder_use(&pairing);
 
+    newcomers = xQueueCreate(WATCHERS, sizeof(struct watcher));
+    xTaskCreate(events_task, "events", 4096, NULL, 4, &events);
     start_wifi();
     httpd_handle_t srv;
     httpd_config_t hc = HTTPD_DEFAULT_CONFIG();
@@ -352,6 +445,7 @@ void app_main(void)
     const httpd_uri_t uris[] = {
         {.uri = "/", .method = HTTP_GET, .handler = get_page},
         {.uri = "/status", .method = HTTP_GET, .handler = get_status},
+        {.uri = "/events", .method = HTTP_GET, .handler = get_events},
         {.uri = "/frames", .method = HTTP_GET, .handler = get_frames},
         {.uri = "/speed", .method = HTTP_POST, .handler = post_speed},
         {.uri = "/pair", .method = HTTP_POST, .handler = post_pair},

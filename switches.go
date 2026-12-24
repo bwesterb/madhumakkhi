@@ -23,6 +23,7 @@ const (
 	clusterMetering   = 0x0702
 	attrEnergy        = 0x0000 // uint48, × 0x0301 / 0x0302 kWh
 	clusterElectrical = 0x0b04
+	clusterHumidity   = 0x0405
 	attrVoltage       = 0x0505 // × 0x0600 / 0x0601 V
 	attrCurrent       = 0x0508 // × 0x0602 / 0x0603 A
 	attrPower         = 0x050b // × 0x0604 / 0x0605 W
@@ -143,6 +144,7 @@ func (d *Daemon) SetSwitch(name string, on bool) error {
 		time.Sleep(2 * time.Second)
 		d.readAttrs(short, clusterOnOff, attrOnOff)
 		d.readAttrs(short, clusterElectrical, attrPower)
+		d.pokeHomeKit() // if it didn't answer, HomeKit shows the old state again
 	}()
 	return nil
 }

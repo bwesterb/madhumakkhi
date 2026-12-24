@@ -2,13 +2,17 @@ package madhumakkhi
 
 import (
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/bwesterb/madhumakkhi/zcl"
+	"github.com/bwesterb/madhumakkhi/znp"
 )
 
 // fakeFan is pankha with a fan.
@@ -17,11 +21,14 @@ type fakeFan struct {
 	timer   bool
 	deaf    bool // obeys, but its answer is lost
 	posts   int
+	n       uint32
+	lines   chan string // if set, what /events sends
 }
 
 func (f *fakeFan) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		f.posts++
+		f.n++
 		q := r.URL.Query()
 		f.timer = false
 		if p, ok := map[string]int{"1": 30, "2": 50, "3": 90, "4": 100}[q.Get("speed")]; ok {
@@ -34,7 +41,18 @@ func (f *fakeFan) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	fmt.Fprintf(w, `{"speed":0,"percent":%d,"timer":%v,"age":1}`, f.percent, f.timer)
+	if r.URL.Path == "/events" {
+		for l := range f.lines {
+			fmt.Fprintln(w, l)
+			w.(http.Flusher).Flush()
+		}
+		return
+	}
+	fmt.Fprint(w, f.line())
+}
+
+func (f *fakeFan) line() string {
+	return fmt.Sprintf(`{"n":%d,"speed":0,"percent":%d,"timer":%v,"age":1}`, f.n, f.percent, f.timer)
 }
 
 type fanTest struct {
@@ -76,11 +94,12 @@ func (ft *fanTest) humidity(bath, hall int) {
 	}
 }
 
-// after lets time pass, looks once, and checks the fan's speed.
+// after lets time pass, hears from pankha, and checks the fan's speed.
 func (ft *fanTest) after(d time.Duration, want int) {
 	ft.t.Helper()
 	ft.now = ft.now.Add(d)
-	if err := ft.d.stepFan(ft.c, ft.now); err != nil && !ft.f.deaf {
+	e := &fanEvent{pankhaStatus: pankhaStatus{N: ft.f.n, Percent: ft.f.percent, Timer: ft.f.timer, Age: 1}}
+	if err := ft.d.stepFan(ft.c, e, ft.now); err != nil && !ft.f.deaf {
 		ft.t.Fatal(err)
 	}
 	if ft.f.percent != want {
@@ -238,4 +257,63 @@ func TestHomeKitFan(t *testing.T) {
 	hf.active.SetValueRequest(1, phone)
 	hf.speed.SetValueRequest(50.0, phone)
 	ft.after(time.Second, 50)
+}
+
+// A line sent before we set the fan, but read after, isn't someone's choice.
+func TestFanLateLine(t *testing.T) {
+	ft := newFanTest(t)
+	ft.after(0, 30)
+	late := &fanEvent{pankhaStatus: pankhaStatus{N: ft.f.n, Percent: 30}}
+	ft.humidity(58, 43)
+	if err := ft.d.stepFan(ft.c, nil, ft.now); err != nil || ft.f.percent != 90 {
+		t.Fatalf("poked: %d%%, %v", ft.f.percent, err)
+	}
+	if err := ft.d.stepFan(ft.c, late, ft.now); err != nil {
+		t.Fatal(err)
+	}
+	if st := ft.d.Fan(); st.Chosen != 0 || st.Percent != 90 {
+		t.Errorf("late line taken for a choice: %+v", st)
+	}
+	// After a restart pankha counts from 0 again.
+	ft.f.percent, ft.f.n = 50, 0
+	first := &fanEvent{first: true, pankhaStatus: pankhaStatus{Percent: 50}}
+	if err := ft.d.stepFan(ft.c, first, ft.now); err != nil || ft.d.Fan().Chosen != 50 {
+		t.Errorf("restarted: %+v, %v", ft.d.Fan(), err)
+	}
+}
+
+// While pankha is away we don't set anything; a choice waits for it.
+func TestFanAway(t *testing.T) {
+	ft := newFanTest(t)
+	ft.now = time.Now()
+	ft.after(0, 30)
+	if ft.d.stepFan(ft.c, &fanEvent{err: fmt.Errorf("gone")}, ft.now) == nil {
+		t.Error("no error")
+	}
+	if err := ft.d.SetFan(FanRequest{Percent: 50}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ft.d.stepFan(ft.c, nil, ft.now); err != nil || ft.f.posts != 0 {
+		t.Errorf("set while away: %v", err)
+	}
+	ft.after(time.Minute, 50)
+}
+
+func TestListenFan(t *testing.T) {
+	ft := newFanTest(t)
+	near, far := net.Pipe()
+	defer far.Close()
+	ft.d.conn = znp.NewConn(near, func(znp.Direction, znp.Frame) {})
+	defer ft.d.conn.Close()
+	ft.f.lines = make(chan string, 2)
+	ft.f.lines <- `{"n":3,"percent":30,"age":1}`
+	ft.f.lines <- `{"n":4,"percent":90,"timer":true,"age":0}`
+	close(ft.f.lines)
+	var got []fanEvent
+	err := ft.d.listenFan(ft.c.Host, func(e fanEvent) { got = append(got, e) })
+	want := []fanEvent{{first: true, pankhaStatus: pankhaStatus{N: 3, Percent: 30, Age: 1}},
+		{pankhaStatus: pankhaStatus{N: 4, Percent: 90, Timer: true}}}
+	if err != io.ErrUnexpectedEOF || !slices.Equal(got, want) {
+		t.Errorf("%+v, %v", got, err)
+	}
 }

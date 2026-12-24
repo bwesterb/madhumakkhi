@@ -72,8 +72,9 @@ type Daemon struct {
 	sw           switches
 	ot           otgw
 	fan          fan
-	netMu        sync.Mutex // one ensureNetwork at a time
-	stateChanges chan byte  // ZDO_STATE_CHANGE_IND states
+	netMu        sync.Mutex    // one ensureNetwork at a time
+	homekit      chan struct{} // something HomeKit shows may have changed
+	stateChanges chan byte     // ZDO_STATE_CHANGE_IND states
 }
 
 // Open opens the stick and checks that it answers.
@@ -92,6 +93,7 @@ func (d *Daemon) open(ctx context.Context, port io.ReadWriteCloser) error {
 	d.boiler.done = make(chan struct{})
 	d.ot.done = make(chan struct{})
 	d.fan.poke = make(chan struct{}, 1)
+	d.homekit = make(chan struct{}, 1)
 	d.fan.client.Timeout = 10 * time.Second
 	if d.NetworkPath != "" {
 		st, err := loadNetworkFile(d.NetworkPath)
@@ -208,6 +210,12 @@ func (d *Daemon) onFrame(dir znp.Direction, f znp.Frame) {
 			d.watchModel(m.ZCL)
 			if c := m.ZCL.Cluster; c == clusterTemperature || c == clusterThermostat {
 				d.pokeBoiler()
+			}
+			if !m.ZCL.Outgoing {
+				if m.ZCL.Cluster == clusterHumidity {
+					d.pokeFan()
+				}
+				d.pokeHomeKit()
 			}
 		case m.Delivery != nil:
 			d.delivered(m.Delivery.TransID, m.Delivery.Status)

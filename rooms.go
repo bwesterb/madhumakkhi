@@ -618,6 +618,7 @@ func (d *Daemon) SetRoom(name string, req RoomRequest) error {
 	d.rooms.mu.Unlock()
 	go d.applyRooms()
 	d.pokeBoiler()
+	d.pokeHomeKit()
 	return nil
 }
 
@@ -665,7 +666,7 @@ func (d *Daemon) Rooms() []Room {
 		if s, ok := sensors[name]; ok {
 			r.Sensor = s.label()
 			r.Temperature = temp(s, clusterTemperature, 0x0000)
-			if v, ok := d.live.get(uint16(s.Short), 0x0405, 0x0000); ok {
+			if v, ok := d.live.get(uint16(s.Short), clusterHumidity, 0x0000); ok {
 				f := float64(v.Int()) / 100
 				r.Humidity = &f
 			}

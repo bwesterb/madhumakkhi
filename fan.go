@@ -1,6 +1,8 @@
 package madhumakkhi
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,7 +24,6 @@ import (
 //
 // We see a choice made elsewhere as a speed we didn't set.
 const (
-	fanPoll = 30 * time.Second // as often as pankha asks the fan
 	fanHold = time.Hour
 	fanLow  = 30 // %: the fan's speed 1
 	fanMid  = 50 // 2
@@ -38,7 +39,8 @@ const (
 	// this, wait until the bathroom has been dry once.
 	showerMax = 3 * time.Hour
 
-	fanSilence = 2 * time.Minute // not heard for this long: log it, forget the speed
+	fanIdle    = 50 * time.Second // no line from pankha (it sends one every 20 s): reconnect
+	fanSilence = 2 * time.Minute  // not heard for this long: log it, forget the speed
 )
 
 // FanConfig is the [fan] section.
@@ -77,6 +79,8 @@ type fan struct {
 	shower shower
 	failed bool // logged that pankha doesn't answer
 	poke   chan struct{}
+	up     bool   // pankha is there and hears the fan
+	n      uint32 // how many changes pankha had counted in the last state we took in
 	client http.Client
 }
 
@@ -161,7 +165,7 @@ func (d *Daemon) excess(c FanConfig) (float64, bool) {
 			if dev.Name != name || name == "" || !d.live.heardWithin(short, heardMax) {
 				continue
 			}
-			if v, ok := d.live.get(short, 0x0405, 0x0000); ok && v.Int() <= 10000 {
+			if v, ok := d.live.get(short, clusterHumidity, 0x0000); ok && v.Int() <= 10000 {
 				return float64(v.Int()) / 100, true
 			}
 		}
@@ -190,9 +194,10 @@ func (d *Daemon) setAuto(c FanConfig, now time.Time) {
 }
 
 type pankhaStatus struct {
-	Percent int  `json:"percent"`
-	Timer   bool `json:"timer"`
-	Age     int  `json:"age"` // s since pankha heard the fan; -1: never
+	N       uint32 `json:"n"` // counts the changes since pankha started
+	Percent int    `json:"percent"`
+	Timer   bool   `json:"timer"`
+	Age     int    `json:"age"` // s since pankha heard the fan; -1: never
 }
 
 // pankha asks pankha something; every answer is its status.
@@ -217,10 +222,88 @@ func (f *fan) pankha(method, host, path string) (pankhaStatus, error) {
 	if err := json.Unmarshal(b, &s); err != nil {
 		return s, err
 	}
-	if s.Age < 0 || time.Duration(s.Age)*time.Second > fanSilence {
-		return s, fmt.Errorf("pankha hasn't heard the fan")
-	}
 	return s, nil
+}
+
+// fanEvent is what followFan has to say: a status from pankha, or that we
+// can't reach it.
+type fanEvent struct {
+	pankhaStatus
+	first bool // on a new connection
+	err   error
+}
+
+// followFan listens to pankha, which sends a line at every change and as a
+// keepalive.
+func (d *Daemon) followFan(out chan<- fanEvent) {
+	send := func(e fanEvent) {
+		select {
+		case out <- e:
+		case <-d.conn.Done():
+		}
+	}
+	const least, most = 5 * time.Second, time.Minute
+	delay := least
+	for {
+		if host := d.fanConfig().Host; host != "" {
+			start := time.Now()
+			err := d.listenFan(host, send)
+			if time.Since(start) > time.Minute {
+				delay = least
+			}
+			send(fanEvent{err: err})
+		}
+		select {
+		case <-time.After(delay):
+		case <-d.conn.Done():
+			return
+		}
+		delay = min(delay*2, most)
+	}
+}
+
+func (d *Daemon) listenFan(host string, send func(fanEvent)) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	idle := time.AfterFunc(fanIdle, cancel)
+	defer idle.Stop()
+	go func() {
+		select {
+		case <-d.conn.Done():
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	// "serf" tells pankha that we're watching: without us it puts the fan back
+	// on low itself, after two hours.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+host+"/events?serf", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("pankha: %s", resp.Status)
+	}
+	lines := bufio.NewScanner(resp.Body)
+	for first := true; lines.Scan(); first = false {
+		idle.Reset(fanIdle)
+		e := fanEvent{first: first}
+		if err := json.Unmarshal(lines.Bytes(), &e.pankhaStatus); err != nil {
+			return fmt.Errorf("pankha: %w", err)
+		}
+		send(e)
+		if d.fanConfig().Host != host {
+			return fmt.Errorf("pankha: moved in the config")
+		}
+	}
+	if err := lines.Err(); err != nil {
+		return err
+	}
+	return io.ErrUnexpectedEOF
 }
 
 // fanPath is the request for a speed: the fan's own speeds by number, so
@@ -239,35 +322,46 @@ func fanPath(percent int) string {
 	return fmt.Sprintf("/speed?percent=%d", percent)
 }
 
-// stepFan looks at the fan once, and sets it if it should do something else.
-// Only runFan calls it.
-func (d *Daemon) stepFan(c FanConfig, now time.Time) error {
+// stepFan takes in what pankha says, if e isn't nil, and sets the fan if it
+// should do something else. Only runFan calls it.
+func (d *Daemon) stepFan(c FanConfig, e *fanEvent, now time.Time) error {
 	f := &d.fan
-	// "serf" tells pankha that we're watching: without us it puts the fan back
-	// on low itself, after two hours.
-	s, err := f.pankha(http.MethodGet, c.Host, "/status?serf")
+	defer d.pokeHomeKit()
 	f.mu.Lock()
 	f.st.Host = c.Host
 	d.setAuto(c, now)
-	if err != nil {
-		f.mu.Unlock()
-		return err
+	if e != nil {
+		if e.first {
+			f.n = 0 // it may have restarted
+		}
+		switch age := time.Duration(e.Age) * time.Second; {
+		case e.err != nil:
+			f.up = false
+			f.mu.Unlock()
+			return e.err
+		case e.Age < 0 || age > fanSilence:
+			f.up = false
+			f.mu.Unlock()
+			return fmt.Errorf("pankha hasn't heard the fan")
+		case e.N >= f.n: // else from before we last set it
+			f.up, f.n = true, e.N
+			f.observe(e.Percent, e.Timer, now.Add(-age))
+		}
 	}
-	f.observe(s.Percent, s.Timer, now)
 	want := f.want(now)
-	if want == s.Percent {
+	if !f.up || want == f.st.Percent {
 		f.mu.Unlock()
-		return nil
+		return nil // while it isn't up: at its next line
 	}
 	f.asked = want
 	f.mu.Unlock()
-	s, err = f.pankha(http.MethodPost, c.Host, fanPath(want))
+	s, err := f.pankha(http.MethodPost, c.Host, fanPath(want))
 	if err != nil {
-		return err
+		return err // again at the next line
 	}
 	f.mu.Lock()
-	f.set, f.asked = s.Percent, 0
-	f.st.Percent, f.st.Timer = s.Percent, s.Timer
+	f.set, f.asked, f.n = s.Percent, 0, s.N
+	f.st.Percent, f.st.Timer, f.st.Seen = s.Percent, s.Timer, now
 	f.mu.Unlock()
 	return nil
 }
@@ -281,36 +375,49 @@ func (d *Daemon) fanConfig() FanConfig {
 	return d.devices.cfg.Fan
 }
 
-// runFan keeps the fan at the right speed while the stick is up.
+// runFan keeps the fan at the right speed while the stick is up. It looks
+// again whenever pankha says something, which is at least every 20 s, and when
+// poked: at a choice or a new humidity.
 func (d *Daemon) runFan() {
 	f := &d.fan
-	t := time.NewTicker(fanPoll)
-	defer t.Stop()
+	events := make(chan fanEvent, 16)
+	go d.followFan(events)
 	started := time.Now()
 	for {
-		if c := d.fanConfig(); c.Host != "" {
-			err := d.stepFan(c, time.Now())
-			f.mu.Lock()
-			seen := f.st.Seen
-			if seen.IsZero() {
-				seen = started
-			}
-			switch {
-			case err == nil && f.failed:
-				f.failed = false
-				log.Print("fan: back")
-			case err != nil && !f.failed && time.Since(seen) > fanSilence:
-				f.failed = true
-				log.Printf("fan: %v", err)
-			}
-			f.mu.Unlock()
-		}
+		var e *fanEvent
 		select {
-		case <-t.C:
+		case ev := <-events:
+			e = &ev
 		case <-f.poke:
 		case <-d.conn.Done():
 			return
 		}
+		c := d.fanConfig()
+		if c.Host == "" {
+			continue
+		}
+		err := d.stepFan(c, e, time.Now())
+		f.mu.Lock()
+		seen := f.st.Seen
+		if seen.IsZero() {
+			seen = started
+		}
+		switch {
+		case err == nil && f.up && f.failed:
+			f.failed = false
+			log.Print("fan: back")
+		case err != nil && !f.failed && time.Since(seen) > fanSilence:
+			f.failed = true
+			log.Printf("fan: %v", err)
+		}
+		f.mu.Unlock()
+	}
+}
+
+func (d *Daemon) pokeFan() {
+	select {
+	case d.fan.poke <- struct{}{}:
+	default:
 	}
 }
 
@@ -340,9 +447,7 @@ func (d *Daemon) SetFan(req FanRequest) error {
 		f.choose(req.Percent, time.Now(), req.Source)
 	}
 	f.mu.Unlock()
-	select {
-	case f.poke <- struct{}{}:
-	default:
-	}
+	d.pokeFan()
+	d.pokeHomeKit()
 	return nil
 }
