@@ -18,7 +18,7 @@ import (
 //
 //   - What someone chose, on the fan's own remote, pankha's page, HomeKit or
 //     our API. It holds for fanHold and never longer, so that a fan left on
-//     high doesn't stay there.
+//     high doesn't stay there. Less than automatic asks is ignored.
 //   - Otherwise automatic: low, unless something asks for more (fanDemands):
 //     for now a humid bathroom.
 //
@@ -132,12 +132,12 @@ func (f *fan) observe(percent int, timer bool, now time.Time) {
 	}
 }
 
-// choose notes someone's choice. Choosing what automatic does anyway means
+// choose notes someone's choice. Choosing what automatic does or less means
 // automatic: after "3" for cooking, "1" doesn't keep the fan low in a shower.
 func (f *fan) choose(percent int, now time.Time, source string) {
-	if percent == f.st.Auto {
+	if percent <= f.st.Auto {
 		f.st.Chosen, f.st.Until = 0, time.Time{}
-		log.Printf("fan: %d%%, as automatic (%s)", percent, source)
+		log.Printf("fan: %d%% chosen, automatic asks %d%%: automatic (%s)", percent, f.st.Auto, source)
 		return
 	}
 	f.st.Chosen, f.st.Until = percent, now.Add(fanHold)
@@ -151,10 +151,7 @@ func (f *fan) want(now time.Time) int {
 		log.Printf("fan: %d%% was chosen %s ago: automatic again", st.Chosen, fanHold)
 		st.Chosen, st.Until = 0, time.Time{}
 	}
-	if st.Chosen != 0 {
-		return st.Chosen
-	}
-	return st.Auto
+	return max(st.Chosen, st.Auto)
 }
 
 // excess is how much more humid (in points) the bathroom is than the

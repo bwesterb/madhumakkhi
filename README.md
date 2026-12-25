@@ -27,7 +27,8 @@ ZBDongle-P), with per-room heating on top:
 - **Ventilation.** The fan speeds up while the bathroom is more humid than
   another room, through pankha, our ESP32 that speaks the fan's (Zehnder)
   radio protocol. A speed someone chooses, on the fan's remote, pankha's page
-  or HomeKit, holds for an hour; then it's automatic again.
+  or HomeKit, holds for an hour; then it's automatic again. Less than
+  automatic asks is ignored.
 - **HomeKit.** A bridge with a thermostat per room and the smart plugs
   (Sonoff S60ZBTPF) as outlets or lights, and the ventilation: off is
   automatic, on is high for an hour.

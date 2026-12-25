@@ -102,10 +102,7 @@ func (f *hkFan) refresh(st FanStatus) {
 	}
 	// What the fan should do: it follows within a second or so, and until then
 	// the old speed would undo what someone just picked in HomeKit.
-	p := st.Auto
-	if st.Chosen != 0 {
-		p = st.Chosen
-	}
+	p := max(st.Chosen, st.Auto)
 	active := characteristic.ActiveInactive
 	if p > fanLow {
 		active = characteristic.ActiveActive

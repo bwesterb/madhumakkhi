@@ -152,15 +152,41 @@ func TestFanChoiceEnds(t *testing.T) {
 	ft.after(61*time.Minute, 30)
 }
 
-func TestFanChoiceBeatsAutomatic(t *testing.T) {
+// Less than automatic asks doesn't count, more does.
+func TestFanLowerChoice(t *testing.T) {
 	ft := newFanTest(t)
+	ft.now = time.Now()
 	ft.after(0, 30)
 	ft.humidity(58, 43)
 	ft.after(time.Minute, 90)
-	ft.f.percent = 30 // too loud
-	ft.after(time.Minute, 30)
-	ft.after(59*time.Minute, 30)
+	ft.f.percent = 30
+	ft.after(time.Second, 90)
+	if err := ft.d.SetFan(FanRequest{Percent: 50}); err != nil {
+		t.Fatal(err)
+	}
+	ft.after(time.Second, 90)
+	if c := ft.d.Fan().Chosen; c != 0 {
+		t.Errorf("%d%% kept as a choice", c)
+	}
+	ft.f.percent = 100
+	ft.after(time.Second, 100)
+	ft.after(59*time.Minute, 100)
 	ft.after(2*time.Minute, 90)
+	// A choice from before the shower returns after it, for what's left.
+	ft.humidity(43, 43)
+	ft.after(time.Minute, 30)
+	ft.f.percent = 40
+	ft.after(time.Minute, 40)
+	ft.humidity(58, 43)
+	ft.after(time.Minute, 90)
+	hf := ft.d.homekitFan()
+	hf.refresh(ft.d.Fan())
+	if hf.speed.Value() != 90 {
+		t.Errorf("HomeKit shows %v%%", hf.speed.Value())
+	}
+	ft.humidity(43, 43)
+	ft.after(time.Minute, 40)
+	ft.after(time.Hour, 30)
 }
 
 func TestFanBackToOneIsAutomatic(t *testing.T) {
@@ -275,9 +301,9 @@ func TestFanLateLine(t *testing.T) {
 		t.Errorf("late line taken for a choice: %+v", st)
 	}
 	// After a restart pankha counts from 0 again.
-	ft.f.percent, ft.f.n = 50, 0
-	first := &fanEvent{first: true, pankhaStatus: pankhaStatus{Percent: 50}}
-	if err := ft.d.stepFan(ft.c, first, ft.now); err != nil || ft.d.Fan().Chosen != 50 {
+	ft.f.percent, ft.f.n = 100, 0
+	first := &fanEvent{first: true, pankhaStatus: pankhaStatus{Percent: 100}}
+	if err := ft.d.stepFan(ft.c, first, ft.now); err != nil || ft.d.Fan().Chosen != 100 {
 		t.Errorf("restarted: %+v, %v", ft.d.Fan(), err)
 	}
 }
